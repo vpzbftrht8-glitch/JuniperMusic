@@ -21,9 +21,9 @@ pub fn rolled_back() -> bool {
     false
 }
 
-const LATEST: &str = "https://api.github.com/repos/Sulfurite/JuniperMusic/releases/latest";
+const LATEST: &str = "https://api.github.com/repos/vpzbftrht8-glitch/JuniperMusic/releases/latest";
 /// Release pages the notice may link to.
-const RELEASES: &str = "https://github.com/Sulfurite/JuniperMusic/releases/";
+const RELEASES: &str = "https://github.com/vpzbftrht8-glitch/JuniperMusic/releases/";
 const USER_AGENT: &str = concat!("JuniperMusic/", env!("CARGO_PKG_VERSION"));
 const MAX_ZIP: usize = 160 * 1024 * 1024;
 const FULL: &str = "JuniperMusic-windows-x64.zip";
@@ -278,7 +278,7 @@ mod tests {
         assert_eq!(found.version, "0.2.0");
         assert_eq!(
             found.url,
-            "https://github.com/Sulfurite/JuniperMusic/releases/tag/v0.2.0"
+            "https://github.com/vpzbftrht8-glitch/JuniperMusic/releases/tag/v0.2.0"
         );
         assert!(
             newer(latest("v0.10.0"), "0.9.9").is_some(),
@@ -331,8 +331,8 @@ mod tests {
 
     #[test]
     fn reads_the_api_answer() {
-        let answer = br#"{"url":"https://api.github.com/repos/Sulfurite/JuniperMusic/releases/1","tag_name":"v9.0.0",
-            "html_url":"https://github.com/Sulfurite/JuniperMusic/releases/tag/v9.0.0","name":"Juniper Music v9.0.0",
+        let answer = br#"{"url":"https://api.github.com/repos/vpzbftrht8-glitch/JuniperMusic/releases/1","tag_name":"v9.0.0",
+            "html_url":"https://github.com/vpzbftrht8-glitch/JuniperMusic/releases/tag/v9.0.0","name":"Juniper Music v9.0.0",
             "draft":false,"prerelease":false,"assets":[]}"#;
         let latest: Latest = serde_json::from_slice(answer).unwrap();
         assert_eq!(newer(latest, "0.1.0").unwrap().version, "9.0.0");

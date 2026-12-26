@@ -7,6 +7,13 @@ All notable changes to Juniper Music are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-26
+
+### Changed
+- Last.fm sends only the first artist, drops « - EP» and « - Single» from album names,
+  withdraws «now playing» on pause or stop, and scrobbles when a song ends or is skipped.
+- Update checks use the releases of this fork.
+
 ## [0.2.1] - 2026-12-23
 
 ### Added

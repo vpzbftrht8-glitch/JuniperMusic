@@ -3,8 +3,8 @@
 //! The user brings their own API key and shared secret (the package's settings) and signs in in
 //! the browser: `auth.getToken`, the auth page opened with `open_url`, «Я вошёл», then
 //! `auth.getSession`, whose session key is kept in storage. Each new song is sent as «now
-//! playing»; a song longer than 30 seconds that played for half its length or four minutes is
-//! scrobbled. Scrobbles that could not be sent wait in storage and go out with the next ones.
+//! playing», which is withdrawn on pause or stop and sent again on resume; a song longer than 30 seconds that played for half its length or four minutes is
+//! scrobbled once it ends, stops or is skipped. Scrobbles that could not be sent wait in storage and go out with the next ones.
 //!
 //! Playing time is counted from the host's `track` and `playback` events and its clock (`now`):
 //! the time between «playing» and anything else, whatever the position did.
@@ -56,6 +56,8 @@ struct Play {
     played: i64,
     /// When the current stretch of playing began; `None` while paused.
     since: Option<i64>,
+    /// Played long enough: it will be scrobbled when it is over.
+    reached: bool,
     /// Queued already: a song is scrobbled once per play.
     queued: bool,
 }
@@ -81,6 +83,8 @@ struct App {
     error: Option<String>,
     playing: bool,
     play: Option<Play>,
+    /// The song Last.fm was told is playing now, until it is withdrawn.
+    shown: Option<Track>,
     retry_at: i64,
 }
 
@@ -130,11 +134,29 @@ impl App {
             "track" => {
                 self.finish(now);
                 self.begin(event.get("track"), now);
+                // Nothing new replaces the old «now playing»: withdraw it.
+                if self.play.is_none() || !self.playing {
+                    self.remove_now_playing();
+                }
                 self.flush(now);
             }
             "playback" => {
-                let playing = event.get("playback").get("state").as_str() == Some("playing");
+                let state = event.get("playback").get("state").as_str().unwrap_or_default().to_owned();
+                let playing = state == "playing";
                 self.check(now);
+                // Back at the start after enough was heard (repeat one, «previous»): a new play.
+                let restarted = event.get("playback").get("position").as_f64().is_some_and(|position| position < 3_000.0);
+                if restarted && self.play.as_ref().is_some_and(|play| play.reached) {
+                    let track = self.play.as_ref().map(|play| play.track.clone());
+                    self.finish(now);
+                    self.play = track.map(|track| Play { track, started: now / 1000, played: 0, since: None, reached: false, queued: false });
+                    if self.playing {
+                        if let Some(play) = &mut self.play {
+                            play.since = Some(now);
+                        }
+                    }
+                    self.shown = None;
+                }
                 if let Some(play) = &mut self.play {
                     match (play.since, playing) {
                         (Some(since), false) => {
@@ -146,6 +168,16 @@ impl App {
                     }
                 }
                 self.playing = playing;
+                // The end of the queue or a stop: the song is over, though no other one comes.
+                if matches!(state.as_str(), "ended" | "idle") {
+                    self.count(now);
+                }
+                // «buffering» is a short gap, not a stop.
+                match state.as_str() {
+                    "playing" if self.shown.is_none() => self.send_now_playing(now),
+                    "paused" | "idle" | "ended" | "error" => self.remove_now_playing(),
+                    _ => {}
+                }
                 self.flush(now);
             }
             "action" => match event.get("id").as_str().unwrap_or_default() {
@@ -196,6 +228,12 @@ impl App {
         self.token = get("token").as_str().map(str::to_owned);
         self.queue = get("queue").as_array().iter().filter_map(Scrobble::from_value).collect();
         self.last = get("last").as_str().map(str::to_owned);
+        // A song that was long enough when Juniper closed.
+        if let Some(scrobble) = Scrobble::from_value(&get("pending")) {
+            self.queue.push(scrobble);
+            self.save_queue();
+            self.set("pending", &Value::Null);
+        }
     }
 
     fn set(&self, key: &str, value: &Value) {
@@ -285,9 +323,7 @@ impl App {
                 self.save_session();
                 self.save_token();
                 host::notify(&format!("Last.fm: подключено как {name}"));
-                if let Some(play) = self.play.clone() {
-                    self.send_now_playing(&play.track);
-                }
+                self.send_now_playing(host::now());
             }
             Outcome::Api(14, _) => {
                 self.error = Some("Last.fm ещё не получил разрешение: подтвердите доступ в браузере и нажмите «Я вошёл» снова".into());
@@ -303,22 +339,47 @@ impl App {
     }
 
     fn sign_out(&mut self) {
+        self.remove_now_playing();
         self.session = None;
         self.token = None;
         self.queue.clear();
+        self.set("pending", &Value::Null);
         self.error = None;
         self.save_session();
         self.save_token();
         self.save_queue();
     }
 
-    fn send_now_playing(&mut self, track: &Track) {
-        if self.session.is_none() || !self.now_playing || !self.configured() {
+    fn send_now_playing(&mut self, now: i64) {
+        if !self.playing || self.session.is_none() || !self.now_playing || !self.configured() {
             return;
         }
-        match self.call("track.updateNowPlaying", track.now_playing_params(), true) {
+        let Some(play) = &self.play else { return };
+        let track = play.track.clone();
+        let mut params = track.now_playing_params();
+        // What is left of the song, so that it does not stay on the profile after its end.
+        let left = track.duration.saturating_sub(play.played(now).max(0) as u64) / 1000;
+        if let Some(duration) = params.iter_mut().find(|(name, _)| name == "duration") {
+            duration.1 = left.max(1).to_string();
+        }
+        self.shown = Some(track);
+        match self.call("track.updateNowPlaying", params, true) {
             Outcome::Ok(_) => {}
             outcome => self.failed("«Сейчас слушаю»", &outcome),
+        }
+    }
+
+    /// Takes «now playing» off the profile (`track.removeNowPlaying`, not in Last.fm's docs).
+    fn remove_now_playing(&mut self) {
+        let Some(track) = self.shown.take() else { return };
+        if self.session.is_none() || !self.configured() {
+            return;
+        }
+        let params = vec![("artist".into(), track.artist), ("track".into(), track.title)];
+        match self.call("track.removeNowPlaying", params, true) {
+            Outcome::Ok(_) => {}
+            outcome if outcome.session_lost() => self.failed("«Сейчас слушаю»", &outcome),
+            outcome => host::log(&format!("«сейчас слушаю» не снято: {outcome:?}")),
         }
     }
 
@@ -331,19 +392,35 @@ impl App {
             started: now / 1000,
             played: 0,
             since: self.playing.then_some(now),
+            reached: false,
             queued: false,
         });
-        if let Some(play) = self.play.clone() {
-            self.send_now_playing(&play.track);
-        }
+        self.send_now_playing(now);
     }
 
-    /// Queues the current song once it has played long enough.
+    /// Notes that the current song has played long enough, and keeps it in storage in case
+    /// Juniper closes before the song is over.
     fn check(&mut self, now: i64) {
         let scrobble = {
             let Some(play) = &mut self.play else { return };
             let Some(needed) = play.track.needed() else { return };
-            if play.queued || play.played(now) < needed as i64 {
+            if play.reached || play.played(now) < needed as i64 {
+                return;
+            }
+            play.reached = true;
+            Scrobble { track: play.track.clone(), timestamp: play.started }
+        };
+        if self.scrobble && self.session.is_some() {
+            self.set("pending", &scrobble.to_value());
+        }
+    }
+
+    /// Queues the current song, which is over, if it played long enough.
+    fn count(&mut self, now: i64) {
+        self.check(now);
+        let scrobble = {
+            let Some(play) = &mut self.play else { return };
+            if !play.reached || play.queued {
                 return;
             }
             play.queued = true;
@@ -357,11 +434,12 @@ impl App {
             self.queue.remove(0);
         }
         self.save_queue();
+        self.set("pending", &Value::Null);
     }
 
     /// The song is over: changed, or the app moved on.
     fn finish(&mut self, now: i64) {
-        self.check(now);
+        self.count(now);
         self.play = None;
     }
 

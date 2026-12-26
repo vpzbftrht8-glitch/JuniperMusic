@@ -118,6 +118,7 @@ mod scrobbler {
             "auth.getToken" => json!({"token": "TOKEN"}),
             "auth.getSession" => json!({"session": {"name": "rj", "key": "SK", "subscriber": 0}}),
             "track.updateNowPlaying" => json!({"nowplaying": {}}),
+            "track.removeNowPlaying" => json!({}),
             "track.scrobble" => json!({"scrobbles": {"@attr": {"accepted": 1, "ignored": 0}}}),
             other => json!({"error": 3, "message": format!("Invalid method {other}")}),
         }
@@ -215,9 +216,9 @@ mod scrobbler {
         let now_playing = &requests[2];
         assert_eq!(now_playing["artist"], "Кино");
         assert_eq!(now_playing["track"], "Группа крови");
-        assert_eq!(now_playing["duration"], "285");
+        assert_eq!(now_playing["duration"], "283", "what is left of the song");
         assert_eq!(now_playing["sk"], "SK");
-        assert_eq!(now_playing["api_sig"], "f5160fd5c635fe436706e7fba4e7e7a4");
+        assert_eq!(now_playing["api_sig"], "26aa89da9ed6ac717debe90e6e28d438");
         assert_eq!(session.site.lock().unwrap().requests[2].method, Method::Post);
         assert_eq!(session.context.storage["session"], json!({"name": "rj", "key": "SK"}));
         assert_eq!(session.context.storage.get("token"), None);
@@ -237,14 +238,21 @@ mod scrobbler {
         assert!(session.view().contains(&"Последний скроббл: Кино — Группа крови".to_owned()), "{:?}", session.view());
         assert_eq!(session.context.storage["last"], json!("Кино — Группа крови"));
 
-        // Paused after 100 s: not yet half of 400 s. Played on to 200 s while Last.fm is down:
-        // the scrobble waits in storage.
+        // Paused after 100 s: «now playing» is withdrawn, nothing is scrobbled yet.
         session.at(250_000).send(json!({"type": "playback", "playback": {"state": "paused"}}));
-        assert_eq!(session.methods().len(), 5);
-        session.site.lock().unwrap().offline = true;
+        assert_eq!(session.methods()[5..], ["track.removeNowPlaying"]);
+        // Played on to 200 s, half of 400: still nothing until the song is over.
         session.at(300_000).send(json!({"type": "playback", "playback": {"state": "playing"}}));
         session.at(400_000).send(json!({"type": "playback", "playback": {"state": "paused"}}));
-        assert_eq!(session.methods().len(), 6, "{:?}", session.methods());
+        assert_eq!(session.methods()[6..], ["track.updateNowPlaying", "track.removeNowPlaying"]);
+        assert_eq!(session.context.storage.get("queue"), None);
+        assert_eq!(session.context.storage["pending"]["track"], "Кукушка");
+
+        // Skipped while Last.fm is down: the scrobble waits in storage.
+        session.site.lock().unwrap().offline = true;
+        session.at(405_000).send(json!({"type": "track", "track": track("Интро", 30_000)}));
+        assert_eq!(session.methods()[8..], ["track.scrobble"]);
+        assert_eq!(session.context.storage.get("pending"), None);
         assert_eq!(session.context.storage["queue"].as_array().map(Vec::len), Some(1));
         assert_eq!(session.context.storage["queue"][0]["track"], "Кукушка");
         assert!(session.view().iter().any(|line| line.starts_with("Ошибка: Скробблы ждут отправки")), "{:?}", session.view());
@@ -252,17 +260,16 @@ mod scrobbler {
 
         // It is not sent again at once, but goes out with the next try once Last.fm is back.
         session.at(410_000).send(json!({"type": "playback", "playback": {"state": "playing"}}));
-        assert_eq!(session.methods().len(), 6);
+        assert_eq!(session.methods()[9..], ["track.updateNowPlaying"]);
         session.site.lock().unwrap().offline = false;
         session.at(420_000).send(json!({"type": "action", "id": "retry"}));
-        assert_eq!(session.methods().len(), 7);
-        assert_eq!(session.requests()[6]["track[0]"], "Кукушка");
+        assert_eq!(session.methods()[10..], ["track.scrobble"]);
+        assert_eq!(session.requests()[10]["track[0]"], "Кукушка");
         assert_eq!(session.context.storage.get("queue"), None);
 
-        // A song of 30 s or less is never scrobbled; the next song only says it is playing.
-        session.at(430_000).send(json!({"type": "track", "track": track("Интро", 30_000)}));
+        // A song of 30 s or less is never scrobbled.
         session.at(470_000).send(json!({"type": "track", "track": null}));
-        assert_eq!(session.methods()[7..], ["track.updateNowPlaying"]);
+        assert_eq!(session.methods()[11..], ["track.removeNowPlaying"]);
 
         // «Выйти» forgets the session.
         session.at(480_000).send(json!({"type": "action", "id": "sign-out"}));

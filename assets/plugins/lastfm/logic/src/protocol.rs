@@ -84,6 +84,49 @@ pub fn auth_url(api_key: &str, token: &str) -> String {
     format!("{AUTH_PAGE}?api_key={}&token={}", encode(api_key), encode(token))
 }
 
+/// Names that hold a separator but are one artist, so they are never cut.
+const WHOLE_NAMES: &[&str] = &[
+    "Tyler, The Creator",
+    "Earth, Wind & Fire",
+    "Crosby, Stills, Nash & Young",
+    "Emerson, Lake & Palmer",
+    "Simon & Garfunkel",
+    "Hall & Oates",
+    "Mumford & Sons",
+    "Florence & the Machine",
+    "Nick Cave & The Bad Seeds",
+    "Bob Marley & The Wailers",
+    "Tom Petty & the Heartbreakers",
+    "Kool & The Gang",
+    "Above & Beyond",
+    "Chase & Status",
+];
+
+/// What joins the artists of a credit. "/", " x " and " and " are left alone (AC/DC).
+const SEPARATORS: &[&str] = &[", ", " & ", " feat. ", " feat ", " ft. ", " featuring ", " (feat. ", " (ft. "];
+
+/// The first artist of a credit like "A, B & C" or "A feat. B".
+pub fn first_artist(credit: &str) -> &str {
+    let lower = credit.to_ascii_lowercase();
+    // A whole name at the start is kept, with whoever follows it cut off.
+    let whole = WHOLE_NAMES
+        .iter()
+        .map(|name| name.to_ascii_lowercase())
+        .find(|name| {
+            lower.strip_prefix(name.as_str()).is_some_and(|rest| rest.is_empty() || SEPARATORS.iter().any(|separator| rest.starts_with(separator)))
+        });
+    if let Some(name) = whole {
+        return &credit[..name.len()];
+    }
+    let end = SEPARATORS.iter().filter_map(|separator| lower.find(separator)).min().unwrap_or(credit.len());
+    credit[..end].trim()
+}
+
+/// An album's name without the « - EP» or « - Single» that Apple Music adds.
+pub fn album_name(album: &str) -> &str {
+    [" - EP", " - Single"].iter().find_map(|suffix| album.strip_suffix(suffix)).unwrap_or(album).trim_end()
+}
+
 /// A song as Last.fm wants it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Track {
@@ -97,14 +140,14 @@ pub struct Track {
 impl Track {
     pub fn from_event(track: &json::Value) -> Option<Self> {
         let title = track.get("title").as_str()?.trim();
-        let artist = track.get("artist").as_str()?.trim();
+        let artist = first_artist(track.get("artist").as_str()?.trim());
         if title.is_empty() || artist.is_empty() {
             return None;
         }
         Some(Self {
             artist: artist.to_owned(),
             title: title.to_owned(),
-            album: track.get("album").as_str().unwrap_or_default().trim().to_owned(),
+            album: album_name(track.get("album").as_str().unwrap_or_default().trim()).to_owned(),
             duration: track.get("duration").as_f64().unwrap_or(0.0).max(0.0) as u64,
         })
     }
@@ -259,6 +302,35 @@ mod tests {
         assert_eq!(request.get("body").as_str(), Some("a=1"));
         let get = json::parse(&get_request(&params(&[("method", "auth.getToken")]))).unwrap();
         assert_eq!(get.get("url").as_str(), Some("https://ws.audioscrobbler.com/2.0/?method=auth.getToken"));
+    }
+
+    #[test]
+    fn only_the_first_artist_is_taken() {
+        for (credit, first) in [
+            ("Taco Hemingway", "Taco Hemingway"),
+            ("Dawid Podsiadło, sanah & Vito Bambino", "Dawid Podsiadło"),
+            ("Quebonafide & Taco Hemingway", "Quebonafide"),
+            ("Drake Feat. Rihanna", "Drake"),
+            ("Кино и другие (feat. X)", "Кино и другие"),
+            ("AC/DC", "AC/DC"),
+            ("Tyler, The Creator", "Tyler, The Creator"),
+            ("Tyler, The Creator & Kali Uchis", "Tyler, The Creator"),
+            ("Simon & Garfunkel", "Simon & Garfunkel"),
+        ] {
+            assert_eq!(first_artist(credit), first, "{credit}");
+        }
+        let event = json::parse(r#"{"title":"T","artist":"A & B","duration":200000}"#).unwrap();
+        assert_eq!(Track::from_event(&event).unwrap().artist, "A");
+    }
+
+    #[test]
+    fn ep_and_single_are_cut_from_album_names() {
+        assert_eq!(album_name("Tytuł - EP"), "Tytuł");
+        assert_eq!(album_name("Tytuł - Single"), "Tytuł");
+        assert_eq!(album_name("Single Life"), "Single Life");
+        assert_eq!(album_name("A - Single - B"), "A - Single - B");
+        let event = json::parse(r#"{"title":"T","artist":"A","album":"B - EP"}"#).unwrap();
+        assert_eq!(Track::from_event(&event).unwrap().album, "B");
     }
 
     #[test]
