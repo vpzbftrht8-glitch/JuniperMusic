@@ -11,6 +11,7 @@ All notable changes to Juniper Music are listed here. The format follows
 
 ### Fixed
 - Uploaded MP3 songs were stopped with «a different codec».
+- Juniper comes back to the same place in the song after Ctrl+R or a restart.
 
 ## [0.2.3] - 2026-12-26
 

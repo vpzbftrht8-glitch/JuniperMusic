@@ -220,6 +220,7 @@ fn App() -> Element {
         } else if crate::update::rolled_back() {
             player.notice(t("Не удалось установить обновление. Восстановлена предыдущая версия Juniper Music."));
         }
+        player.restore_position();
         // A package's thread wakes the loop below when it has answered.
         player.plugins.set_waker(Arc::new(move || plugin_wake.notify_one()));
         player.together.service.set_waker(Arc::new(move || together_wake.notify_one()));
@@ -308,6 +309,7 @@ fn App() -> Element {
                 playback |= together_playback;
                 queue |= together_playback;
                 structural |= player.poll_settings_write();
+                player.remember_position();
                 player.check_updates_when_due();
                 if player.apply_markers() {
                     queue = true;

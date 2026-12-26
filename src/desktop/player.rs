@@ -301,6 +301,8 @@ pub(super) struct Player {
     pub(super) hotkey_capture: Option<super::hotkeys::Action>,
     pub(super) logged_playback: Option<u64>,
     pub(super) state: State,
+    /// The song and place last written by `remember_position`.
+    remembered: Option<(String, u64)>,
     pub(super) synced: Instant,
     /// Dominant colour of the current artwork, keyed by its template.
     pub(super) cover_tone: Option<(String, [u8; 3])>,
@@ -365,6 +367,7 @@ impl Player {
             recovery: Recovery::default(),
             settings,
             file,
+            remembered: None,
             dirty: None,
             settings_write: None,
             view,
@@ -1042,6 +1045,31 @@ impl Player {
         settings
     }
 
+    /// Keeps the place in the current song in a file of its own, so that a restart, even a
+    /// forced one, comes back to it.
+    pub(super) fn remember_position(&mut self) {
+        if self.radio.is_some() || !matches!(self.state.status, Playback::Playing | Playback::Paused | Playback::Ended) {
+            return;
+        }
+        let Some(track) = &self.settings.queue.current else { return };
+        let position = if self.state.status == Playback::Ended { 0 } else { self.position() };
+        if self.remembered.as_ref().is_some_and(|(id, at)| *id == track.id && at.abs_diff(position) < 2_000) {
+            return;
+        }
+        let place = (track.id.clone(), position);
+        write_position(&self.file, &place);
+        self.remembered = Some(place);
+    }
+
+    /// Shows the current song where it was left; playing it goes on from there.
+    pub(super) fn restore_position(&mut self) {
+        let Some(track) = &self.settings.queue.current else { return };
+        if let Some(position) = read_position(&self.file, &track.id, track.duration) {
+            self.state.position = position;
+            self.state.duration = track.duration;
+        }
+    }
+
     pub(super) fn save(&mut self) {
         if self.settings_write.is_some() || self.dirty.take().is_none() {
             return;
@@ -1327,7 +1355,9 @@ impl Player {
                 if let Some(station) = self.radio.clone() {
                     self.play_station(station);
                 } else if let Some(track) = self.settings.queue.current.clone() {
-                    self.launch(track);
+                    // Not yet played since the start or a stop: go on from where it was.
+                    let position = if self.state.status == Playback::Idle { self.state.position } else { 0 };
+                    self.launch_at(track, position);
                 } else {
                     self.next(false);
                 }
@@ -2580,5 +2610,40 @@ mod tests {
         player.receive(Event::LibraryIds(HashSet::from([song_key("42")])));
         assert!(!player.in_library(&target));
         assert!(player.library_control(&target).label.starts_with("Добавить"));
+    }
+}
+
+fn position_file(settings: &std::path::Path) -> std::path::PathBuf {
+    settings.with_file_name("position.json")
+}
+
+fn write_position(settings: &std::path::Path, place: &(String, u64)) {
+    let path = position_file(settings);
+    // A restart can come in the middle of a write: replace the file in one step.
+    let partial = path.with_extension("tmp");
+    if let Ok(json) = serde_json::to_vec(place) {
+        let _ = std::fs::write(&partial, json).and_then(|()| std::fs::rename(&partial, &path));
+    }
+}
+
+/// Where the song `id` was left, unless that is as good as its end.
+fn read_position(settings: &std::path::Path, id: &str, duration: u64) -> Option<u64> {
+    let (saved, position): (String, u64) = serde_json::from_slice(&std::fs::read(position_file(settings)).ok()?).ok()?;
+    (saved == id && (duration == 0 || position.saturating_add(3_000) < duration)).then_some(position)
+}
+
+#[cfg(test)]
+mod position_tests {
+    use super::*;
+
+    #[test]
+    fn the_place_in_a_song_survives_a_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = dir.path().join("settings.json");
+        write_position(&settings, &("42".into(), 30_000));
+        write_position(&settings, &("42".into(), 61_000));
+        assert_eq!(read_position(&settings, "42", 200_000), Some(61_000));
+        assert_eq!(read_position(&settings, "7", 200_000), None);
+        assert_eq!(read_position(&settings, "42", 62_000), None);
     }
 }
