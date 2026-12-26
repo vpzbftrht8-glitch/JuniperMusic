@@ -231,7 +231,7 @@ pub(super) fn TrackRow(
                 button { class: "track-artist", title: "{track.artist}", disabled: !artist_enabled,
                     onclick: move |_| ui.update(|p| p.open_artist_for(&artist)), "{track.artist}"
                 }
-                button { class: "track-album", title: "{track.album}", disabled: !player.has_catalog() || !track.playable() || track.album.is_empty(),
+                button { class: "track-album", title: "{track.album}", disabled: !player.has_catalog() || !track.in_catalog() || track.album.is_empty(),
                     onclick: move |_| ui.update(|p| p.track_action(&open_album, TrackAction::Album)), "{track.album}"
                 }
                 if playlist { time { class: "track-duration", "{time_text(track.duration)}" } }

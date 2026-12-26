@@ -9,6 +9,7 @@ mod media;
 mod pages;
 mod player;
 mod playlists;
+mod main_artist;
 mod plugins;
 mod preferences;
 pub(crate) mod release_date;
@@ -271,6 +272,10 @@ fn App() -> Element {
                         CoreEvent::Search(request, result) => {
                             let mut search = ui.search;
                             search.write().receive(request, result);
+                            continue;
+                        }
+                        CoreEvent::MainArtist(id, name) => {
+                            main_artist::receive(id, name);
                             continue;
                         }
                         CoreEvent::ReleaseInfo(id, info) => {

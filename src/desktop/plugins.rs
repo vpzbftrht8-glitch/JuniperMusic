@@ -847,7 +847,16 @@ impl Host {
         if idle {
             return Outcome { structural: reconciled, playback: false };
         }
-        let snapshot = Snapshot::of(player);
+        // The song's first artist is asked for before plugins hear of the song.
+        let current = player.settings.queue.current.as_ref().filter(|_| player.radio.is_none());
+        let main_artist = match current.map(|track| super::main_artist::lookup(player, track)) {
+            Some(None) => return Outcome { structural: reconciled, playback: false },
+            found => found.flatten().flatten(),
+        };
+        let mut snapshot = Snapshot::of(player);
+        if let (Some(track), Some(name)) = (snapshot.track.as_mut(), main_artist) {
+            track["main_artist"] = json!(name);
+        }
         let host = &mut player.plugins;
         let states = &player.settings.extensions.plugins;
         let mut events: Vec<(&'static Plugin, Value)> = Vec::new();

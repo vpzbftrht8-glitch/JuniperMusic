@@ -97,6 +97,16 @@ type Player struct {
 	loudness    loudnessCache // accessed only by the single active song decoder
 }
 
+// uploader is a resolver that can also find the files of uploaded library songs.
+type uploader interface {
+	Upload(context.Context, string) (catalog.Upload, error)
+}
+
+// decoding is a track whose audio is ready: a catalog stream or an uploaded file.
+type decoding interface {
+	Decode(context.Context, stream.Keys, func(codec.Format) error, func([]byte) error) error
+}
+
 // A resolved track: Resolve costs four round trips (storefront, song, master and media
 // playlists), and every seek and every replay of a track asked for them again.
 type cachedPlan struct {
@@ -232,7 +242,7 @@ func (p *Player) Play(ctx context.Context, id string, position int64, quality st
 }
 
 func (p *Player) PlayWithNext(ctx context.Context, id string, position int64, quality, nextID string) error {
-	if !catalogID.MatchString(id) {
+	if !catalogID.MatchString(id) && !catalog.IsLibraryID(id) {
 		return errors.New("unsupported")
 	}
 	if position < 0 {
@@ -375,7 +385,8 @@ func (p *Player) run(j *job, resolver Resolver, id, quality string, ahead *prepa
 			}
 		}
 	}
-	var input *stream.Prepared
+	var input decoding
+	uploaded := catalog.IsLibraryID(id)
 	var duration int64
 	if err == nil && ahead != nil && ahead.account == accountOf(resolver) {
 		// A preparation still under way is the same work a fresh start would do again;
@@ -383,7 +394,9 @@ func (p *Player) run(j *job, resolver Resolver, id, quality string, ahead *prepa
 		select {
 		case <-ahead.ready:
 			if time.Now().Before(ahead.until) {
-				input, duration = ahead.input, ahead.duration
+				if ahead.input != nil {
+					input, duration = ahead.input, ahead.duration
+				}
 			}
 		case <-j.ctx.Done():
 		}
@@ -391,12 +404,30 @@ func (p *Player) run(j *job, resolver Resolver, id, quality string, ahead *prepa
 	if ahead != nil {
 		ahead.cancel()
 	}
+	if err == nil && uploaded && j.ctx.Err() == nil {
+		files, ok := resolver.(uploader)
+		if !ok {
+			err = errors.New("uploaded songs are not supported")
+		} else {
+			var file catalog.Upload
+			if file, err = files.Upload(j.ctx, id); err == nil {
+				duration = file.DurationMs
+				var ready *stream.Upload
+				if ready, err = stream.PrepareUpload(j.ctx, file.URL, file.Extension, float64(j.offset)/1000); err == nil {
+					input = ready
+				}
+			}
+		}
+	}
 	if err == nil && input == nil && j.ctx.Err() == nil {
 		var plan catalog.Plan
 		plan, err = p.resolve(j.ctx, resolver, id, quality)
 		if err == nil {
 			duration = plan.DurationMs
-			input, err = stream.Prepare(j.ctx, plan, float64(j.offset)/1000, 0)
+			var ready *stream.Prepared
+			if ready, err = stream.Prepare(j.ctx, plan, float64(j.offset)/1000, 0); err == nil {
+				input = ready
+			}
 			if err != nil && j.ctx.Err() == nil {
 				p.forgetPlan(resolver, id, quality)
 			}
@@ -414,7 +445,7 @@ func (p *Player) run(j *job, resolver Resolver, id, quality string, ahead *prepa
 		var callbackErr error
 		var level *normalizer
 		err = input.Decode(j.ctx, keys, func(f codec.Format) error {
-			if (quality == "aac") != (f.Codec == "aac") {
+			if !uploaded && (quality == "aac") != (f.Codec == "aac") {
 				callbackErr = errors.New("selected quality does not match the audio codec")
 				return callbackErr
 			}

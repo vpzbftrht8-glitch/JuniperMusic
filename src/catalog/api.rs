@@ -61,7 +61,7 @@ impl Catalog {
     }
 
     pub async fn resolve(&self, mut track: Track) -> Result<Track, ApiError> {
-        if !track.playable() {
+        if !track.in_catalog() {
             return Err(ApiError::Region);
         }
         if track.store.is_empty() || track.store == self.store {
@@ -79,6 +79,14 @@ impl Catalog {
             .filter_map(|entry| entry.track(&self.store))
             .find(Track::playable)
             .ok_or(ApiError::Region)
+    }
+
+    /// The first of the song's artists, each of them a whole name.
+    pub async fn main_artist(&self, track: &Track) -> Option<String> {
+        let store = if track.store.is_empty() { &self.store } else { &track.store };
+        let artists: Envelope = self.get(&["catalog", store, "songs", &track.id, "artists"], &[]).await.ok()?;
+        let names = artists.data.iter().map(|artist| artist.attributes.name.as_str()).filter(|name| !name.is_empty());
+        first_credited(&track.artist, names).map(str::to_owned)
     }
 
     pub(super) async fn paged(
@@ -229,4 +237,28 @@ pub(crate) fn public_music_url(raw: &str) -> Option<String> {
         && url.password().is_none()
         && url.port().is_none())
     .then(|| url.to_string())
+}
+
+/// The artist the credit starts with; the first listed one when none does.
+fn first_credited<'a>(credit: &str, names: impl Iterator<Item = &'a str> + Clone) -> Option<&'a str> {
+    let credit = credit.to_lowercase();
+    names
+        .clone()
+        .filter(|name| credit.starts_with(&name.to_lowercase()))
+        .max_by_key(|name| name.len())
+        .or_else(|| names.clone().next())
+}
+
+#[cfg(test)]
+mod first_credited_tests {
+    use super::first_credited;
+
+    #[test]
+    fn a_name_with_a_comma_stays_whole() {
+        let one = ["Black Country, New Road"];
+        assert_eq!(first_credited("Black Country, New Road", one.into_iter()), Some(one[0]));
+        let two = ["sanah", "Dawid Podsiadło"];
+        assert_eq!(first_credited("Dawid Podsiadło & sanah", two.into_iter()), Some("Dawid Podsiadło"));
+        assert_eq!(first_credited("X", [].into_iter()), None);
+    }
 }

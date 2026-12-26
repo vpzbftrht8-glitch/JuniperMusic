@@ -61,7 +61,7 @@ fn clean(text: &str) -> String {
 
 /// A song of the player as the protocol carries it; `None` for what cannot be played from the catalogue.
 fn song_of(track: &Track) -> Option<Song> {
-    if !track.playable() || track.id.len() > crate::listen_together::protocol::MAX_ID {
+    if !track.in_catalog() || track.id.len() > crate::listen_together::protocol::MAX_ID {
         return None;
     }
     let store_ok = (1..=8).contains(&track.store.len()) && track.store.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-');

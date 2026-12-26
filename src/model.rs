@@ -39,7 +39,17 @@ pub struct Track {
 
 impl Track {
     pub fn playable(&self) -> bool {
+        self.in_catalog() || self.uploaded()
+    }
+
+    /// A song of the Apple Music catalog.
+    pub fn in_catalog(&self) -> bool {
         !self.id.is_empty() && self.id.bytes().all(|byte| byte.is_ascii_digit())
+    }
+
+    /// The user's own file in their cloud library, which the catalog does not know.
+    pub fn uploaded(&self) -> bool {
+        self.id.strip_prefix("i.").is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|byte| byte.is_ascii_alphanumeric()))
     }
 
     pub fn same_song(&self, other: &Self) -> bool {

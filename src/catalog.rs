@@ -184,7 +184,7 @@ pub struct FavoriteKey {
 
 impl FavoriteKey {
     pub fn song(track: &Track) -> Option<Self> {
-        track.playable().then(|| Self { kind: FavoriteKind::Song, id: track.id.clone() })
+        track.in_catalog().then(|| Self { kind: FavoriteKind::Song, id: track.id.clone() })
     }
 
     pub fn collection(item: &Collection) -> Option<Self> {
@@ -548,6 +548,9 @@ impl Resource {
                 .and_then(|params| params.catalog_id.as_deref())
                 .filter(|id| !id.is_empty())
                 .or_else(|| self.relationships.get("catalog")?.data.first().map(|song| song.id.as_str()))
+                // An uploaded file plays by its library ID; without play parameters it
+                // cannot be streamed at all.
+                .or_else(|| self.attributes.play_params.as_ref().map(|_| self.id.as_str()))
                 .unwrap_or_default()),
             _ => None,
         }
@@ -859,6 +862,10 @@ mod tests {
         let import: Resource =
             serde_json::from_str(r#"{"type":"library-songs","id":"i.2"}"#).unwrap();
         assert!(!import.track("us").unwrap().playable());
+        let upload: Resource =
+            serde_json::from_str(r#"{"type":"library-songs","id":"i.vMX3","attributes":{"name":"Own","playParams":{}}}"#).unwrap();
+        let upload = upload.track("us").unwrap();
+        assert!(upload.playable() && upload.uploaded() && !upload.in_catalog());
     }
 
     #[test]

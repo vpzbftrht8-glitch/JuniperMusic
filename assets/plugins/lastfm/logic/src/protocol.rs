@@ -84,41 +84,13 @@ pub fn auth_url(api_key: &str, token: &str) -> String {
     format!("{AUTH_PAGE}?api_key={}&token={}", encode(api_key), encode(token))
 }
 
-/// Names that hold a separator but are one artist, so they are never cut.
-const WHOLE_NAMES: &[&str] = &[
-    "Tyler, The Creator",
-    "Earth, Wind & Fire",
-    "Crosby, Stills, Nash & Young",
-    "Emerson, Lake & Palmer",
-    "Simon & Garfunkel",
-    "Hall & Oates",
-    "Mumford & Sons",
-    "Florence & the Machine",
-    "Nick Cave & The Bad Seeds",
-    "Bob Marley & The Wailers",
-    "Tom Petty & the Heartbreakers",
-    "Kool & The Gang",
-    "Above & Beyond",
-    "Chase & Status",
-];
+/// Marks of a guest. «,» and «&» are left alone: they are part of many names.
+const GUESTS: &[&str] = &[" feat. ", " feat ", " ft. ", " featuring ", " (feat. ", " (ft. "];
 
-/// What joins the artists of a credit. "/", " x " and " and " are left alone (AC/DC).
-const SEPARATORS: &[&str] = &[", ", " & ", " feat. ", " feat ", " ft. ", " featuring ", " (feat. ", " (ft. "];
-
-/// The first artist of a credit like "A, B & C" or "A feat. B".
+/// The credit without its guests, for a song whose artists Juniper does not know.
 pub fn first_artist(credit: &str) -> &str {
     let lower = credit.to_ascii_lowercase();
-    // A whole name at the start is kept, with whoever follows it cut off.
-    let whole = WHOLE_NAMES
-        .iter()
-        .map(|name| name.to_ascii_lowercase())
-        .find(|name| {
-            lower.strip_prefix(name.as_str()).is_some_and(|rest| rest.is_empty() || SEPARATORS.iter().any(|separator| rest.starts_with(separator)))
-        });
-    if let Some(name) = whole {
-        return &credit[..name.len()];
-    }
-    let end = SEPARATORS.iter().filter_map(|separator| lower.find(separator)).min().unwrap_or(credit.len());
+    let end = GUESTS.iter().filter_map(|mark| lower.find(mark)).min().unwrap_or(credit.len());
     credit[..end].trim()
 }
 
@@ -140,7 +112,10 @@ pub struct Track {
 impl Track {
     pub fn from_event(track: &json::Value) -> Option<Self> {
         let title = track.get("title").as_str()?.trim();
-        let artist = first_artist(track.get("artist").as_str()?.trim());
+        let artist = match track.get("main_artist").as_str().map(str::trim) {
+            Some(name) if !name.is_empty() => name,
+            _ => first_artist(track.get("artist").as_str()?.trim()),
+        };
         if title.is_empty() || artist.is_empty() {
             return None;
         }
@@ -307,19 +282,14 @@ mod tests {
     #[test]
     fn only_the_first_artist_is_taken() {
         for (credit, first) in [
-            ("Taco Hemingway", "Taco Hemingway"),
-            ("Dawid Podsiadło, sanah & Vito Bambino", "Dawid Podsiadło"),
-            ("Quebonafide & Taco Hemingway", "Quebonafide"),
+            ("Black Country, New Road", "Black Country, New Road"),
+            ("Quebonafide & Taco Hemingway", "Quebonafide & Taco Hemingway"),
             ("Drake Feat. Rihanna", "Drake"),
-            ("Кино и другие (feat. X)", "Кино и другие"),
-            ("AC/DC", "AC/DC"),
-            ("Tyler, The Creator", "Tyler, The Creator"),
-            ("Tyler, The Creator & Kali Uchis", "Tyler, The Creator"),
-            ("Simon & Garfunkel", "Simon & Garfunkel"),
+            ("Кино (feat. X)", "Кино"),
         ] {
             assert_eq!(first_artist(credit), first, "{credit}");
         }
-        let event = json::parse(r#"{"title":"T","artist":"A & B","duration":200000}"#).unwrap();
+        let event = json::parse(r#"{"title":"T","artist":"A & B","main_artist":"A","duration":200000}"#).unwrap();
         assert_eq!(Track::from_event(&event).unwrap().artist, "A");
     }
 

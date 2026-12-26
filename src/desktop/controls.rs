@@ -1375,7 +1375,7 @@ fn NowPlaying() -> Element {
     let art = track.as_ref().and_then(|track| track.art.clone());
     let title_action = track
         .as_ref()
-        .is_some_and(|track| track.playable() && !album.is_empty())
+        .is_some_and(|track| track.in_catalog() && !album.is_empty())
         && catalog;
     let artist_action = track
         .clone()

@@ -12,6 +12,8 @@ All notable changes to Juniper Music are listed here. The format follows
 ### Changed
 - Ctrl+R restarts Juniper, and it restarts itself after its window has not answered for 30
   seconds (once at least 1 GB of memory is free).
+- Songs you uploaded to your cloud library (MP3 or AAC) can be played.
+- Last.fm takes the first artist from Apple Music, so names with a comma stay whole.
 - The log records why Native Core could not play a song.
 - A playing song is downloaded further ahead, to ride out a slow connection.
 
