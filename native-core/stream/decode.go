@@ -200,11 +200,12 @@ type prefetchedSegment struct {
 	err   error
 }
 
-// The unbuffered handoff permits only the current segment and one encrypted
-// segment ahead. Network I/O overlaps decoding/output instead of starting only
-// when the output queue is almost empty. Cancellation stops an in-flight fetch.
+// readAhead is how many encrypted segments may wait for the decoder: minutes of audio, so that
+// a slow or dropped connection is not heard. Cancellation stops an in-flight fetch.
+const readAhead = 16
+
 func prefetch(ctx context.Context, segments []mediaRange) (<-chan prefetchedSegment, <-chan struct{}) {
-	ready := make(chan prefetchedSegment)
+	ready := make(chan prefetchedSegment, readAhead)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)

@@ -247,7 +247,7 @@ func (b observedBody) Close() error {
 	return nil
 }
 
-func TestPrefetchOverlapsOutputAndKeepsOnlyOneSegmentAhead(t *testing.T) {
+func TestPrefetchReadsAheadWhileOutputIsBlocked(t *testing.T) {
 	data, n, want := syntheticMedia(t)
 	duration := float64(len(want)) / 6 / 96000
 	firstOutput, nextDownloaded, thirdRequested := make(chan struct{}), make(chan struct{}), make(chan struct{})
@@ -309,8 +309,8 @@ func TestPrefetchOverlapsOutputAndKeepsOnlyOneSegmentAhead(t *testing.T) {
 	}
 	select {
 	case <-thirdRequested:
-		t.Fatal("prefetch exceeded one segment ahead")
-	case <-time.After(50 * time.Millisecond):
+	case <-time.After(2 * time.Second):
+		t.Fatal("later segments were not read ahead")
 	}
 	unblock()
 	select {
