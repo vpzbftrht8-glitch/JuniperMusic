@@ -7,6 +7,11 @@ All notable changes to Juniper Music are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-26
+
+### Changed
+- The log records why Native Core could not play a song.
+
 ## [0.2.2] - 2026-12-26
 
 ### Changed

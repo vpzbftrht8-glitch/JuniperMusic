@@ -4,12 +4,14 @@ package player
 import (
 	"context"
 	"errors"
+	"fmt"
 	"github.com/InkCitrus/apple-music-native-core/audio"
 	"github.com/InkCitrus/apple-music-native-core/catalog"
 	"github.com/InkCitrus/apple-music-native-core/codec"
 	"github.com/InkCitrus/apple-music-native-core/native"
 	"github.com/InkCitrus/apple-music-native-core/stream"
 	"math"
+	"os"
 	"regexp"
 	"sync"
 	"sync/atomic"
@@ -571,6 +573,8 @@ func (p *Player) finishJob(j *job, err error) {
 			p.clearAheadLocked()
 			p.state.Status = "error"
 			p.state.Error = classify(err)
+			// The app gets only the class; its log takes this line from stderr.
+			fmt.Fprintf(os.Stderr, "playback failed: %v\n", err)
 			if !p.state.Live && j.keysSuspect && p.keys != nil {
 				discard = p.keys
 				p.keys = nil
