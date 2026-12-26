@@ -402,6 +402,7 @@ impl AudioFormat {
             "alac" if self.sample_rate > 48_000 => Some("Hi-Res Lossless"),
             "alac" => Some("Lossless"),
             "aac" => Some("AAC"),
+            "mp3" => Some("MP3"),
             _ => None,
         }
     }

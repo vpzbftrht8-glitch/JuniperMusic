@@ -7,6 +7,11 @@ All notable changes to Juniper Music are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.2.4] - 2026-12-26
+
+### Fixed
+- Uploaded MP3 songs were stopped with «a different codec».
+
 ## [0.2.3] - 2026-12-26
 
 ### Changed

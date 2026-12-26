@@ -1356,15 +1356,7 @@ impl Actor {
         }
         match core.rpc.call::<State>("state", None).await {
             Ok(state) if active.radio || state.track_id == active.id => {
-                if !active.radio && state.format.as_ref().is_some_and(|f| {
-                    !f.codec.is_empty()
-                        && f.codec
-                            != if active.quality == Quality::Aac {
-                                "aac"
-                            } else {
-                                "alac"
-                            }
-                }) {
+                if !active.radio && state.format.as_ref().is_some_and(|f| !expected_codec(&active.id, active.quality, &f.codec)) {
                     let generation = active.generation;
                     self.active = None;
                     let _ = self.control::<Value>("stop", None).await;
@@ -1623,5 +1615,30 @@ mod tests {
             radio_request(Some(&hello(true)), &broken),
             Err(crate::radio::INVALID)
         );
+    }
+}
+
+/// Whether the core plays what was asked for. An uploaded file comes as it is, whatever
+/// quality is chosen.
+fn expected_codec(id: &str, quality: Quality, codec: &str) -> bool {
+    let uploaded = Track { id: id.into(), ..Track::default() }.uploaded();
+    codec.is_empty()
+        || if uploaded {
+            matches!(codec, "mp3" | "aac")
+        } else {
+            codec == if quality == Quality::Aac { "aac" } else { "alac" }
+        }
+}
+
+#[cfg(test)]
+mod expected_codec_tests {
+    use super::*;
+
+    #[test]
+    fn an_uploaded_file_keeps_its_own_codec() {
+        assert!(expected_codec("i.vMX3", Quality::Aac, "mp3"));
+        assert!(!expected_codec("123", Quality::Aac, "mp3"));
+        assert!(expected_codec("123", Quality::Aac, "aac"));
+        assert!(!expected_codec("123", Quality::Aac, "alac"));
     }
 }
