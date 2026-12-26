@@ -10,6 +10,8 @@ All notable changes to Juniper Music are listed here. The format follows
 ## [0.2.3] - 2026-12-26
 
 ### Changed
+- Ctrl+R restarts Juniper, and it restarts itself after its window has not answered for 30
+  seconds (once at least 1 GB of memory is free).
 - The log records why Native Core could not play a song.
 - A playing song is downloaded further ahead, to ride out a slow connection.
 

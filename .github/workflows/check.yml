@@ -1,0 +1,31 @@
+# Builds and tests the branch with this fork's changes on Windows, before a release.
+name: Check
+
+on:
+  push:
+    branches: [moje-zmiany]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Point Stylo at Python
+        shell: pwsh
+        run: echo "PYTHON3=$((Get-Command python).Source)" >> $env:GITHUB_ENV
+      - uses: Swatinem/rust-cache@v2
+      - name: Tests
+        run: cargo test --locked
