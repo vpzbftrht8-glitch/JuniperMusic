@@ -29,3 +29,6 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Tests
         run: cargo test --locked
+      # Tests also link dev-dependencies, so they can pass while the app itself does not build.
+      - name: Build the app as a release does
+        run: cargo check --release --locked
