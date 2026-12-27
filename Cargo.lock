@@ -3194,7 +3194,7 @@ dependencies = [
 
 [[package]]
 name = "juniper-music"
-version = "0.2.5"
+version = "0.2.6"
 dependencies = [
  "accesskit",
  "anyrender",

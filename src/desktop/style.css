@@ -860,7 +860,9 @@ time { font-variant-numeric: tabular-nums; }
     grid-area: 2 / 1; position: relative; z-index: 1; align-self: end; min-width: 0; display: grid; gap: 10px;
     padding: 4px var(--stage-gutter) clamp(18px, 3.4vh, 34px);
 }
-.lyrics-stage-title { display: grid; gap: 3px; min-width: 0; }
+.lyrics-stage-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.lyrics-stage-quick { display: flex; flex: none; gap: 2px; }
+.lyrics-stage-title { display: grid; flex: 1; gap: 3px; min-width: 0; }
 .lyrics-stage-title h1 {
     margin: 0; font-size: clamp(18px, 1.75vw, 26px); line-height: 1.22; letter-spacing: -.02em; font-weight: 760;
 }

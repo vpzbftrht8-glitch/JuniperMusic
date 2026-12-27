@@ -1526,7 +1526,7 @@ pub(super) fn NowProgress() -> Element {
 
 // Month-based age adapted from Beautiful Release Date (MIT).
 #[component]
-fn Volume() -> Element {
+pub(super) fn Volume() -> Element {
     let ui = use_context::<Ui>();
     let _ = ui.playback.read();
     let player = ui.player.peek();

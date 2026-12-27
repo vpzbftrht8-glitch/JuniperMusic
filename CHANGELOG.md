@@ -7,6 +7,11 @@ All notable changes to Juniper Music are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.2.6] - 2026-12-27
+
+### Added
+- The favourite star and the volume beside the title over the full-screen lyrics.
+
 ## [0.2.5] - 2026-12-27
 
 ### Added
