@@ -11,9 +11,13 @@ All notable changes to Juniper Music are listed here. The format follows
 
 ### Added
 - The favourite star and the volume beside the title over the full-screen lyrics.
+- A cover shown large plays its animation at full size (H.264, usually 1080p).
 
 ### Changed
 - «Replacing the queue» asks only when songs you added by hand would be lost.
+
+### Fixed
+- A background vocal that starts before its lead line is animated when it is sung.
 
 ## [0.2.5] - 2026-12-27
 

@@ -211,7 +211,7 @@ pub(in crate::desktop) fn ZoomedCover(art: String, motion: Option<String>) -> El
     rsx! {
         div { class: "modal-shade cover-zoom-shade", onclick: close,
             div { class: "cover-zoomed",
-                Cover { art: Some(art), motion, pixels: 1600, class: "cover-large", eager: true }
+                Cover { art: Some(art), motion, pixels: 1600, class: "cover-large", eager: true, large_motion: true }
             }
         }
     }

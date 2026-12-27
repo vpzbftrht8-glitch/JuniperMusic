@@ -55,6 +55,8 @@ pub(super) fn Cover(
     #[props(default = "")] class: &'static str,
     #[props(default)] motion: Option<String>,
     #[props(default)] eager: bool,
+    /// The animation at its full size, for the cover shown over the window.
+    #[props(default)] large_motion: bool,
 ) -> Element {
     let art = art.filter(|url| catalog::artwork_url(url, pixels).is_some());
     let motion = motion.filter(|url| crate::motion::manifest_url(url).is_some());
@@ -82,19 +84,19 @@ pub(super) fn Cover(
                 }
             }
             if let Some(motion) = motion {
-                MotionCover { key: "{motion}", url: motion }
+                MotionCover { key: "{motion}", url: motion, large: large_motion }
             }
         }
     }
 }
 
 #[component]
-fn MotionCover(url: String) -> Element {
+fn MotionCover(url: String, large: bool) -> Element {
     #[cfg(windows)]
-    return rsx! { super::artwork::MotionArtwork { url } };
+    return rsx! { super::artwork::MotionArtwork { url, large } };
     #[cfg(not(windows))]
     {
-        let _ = url;
+        let _ = (url, large);
         rsx! {}
     }
 }

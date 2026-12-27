@@ -113,6 +113,34 @@ fn is_seek(last: u64, position: u64, elapsed: u64) -> bool {
 }
 
 impl Entry {
+    /// A row begins with its earliest voice: a background vocal that comes in ahead of the
+    /// lead is sung, and shown, before the lead's own time.
+    fn lead_in(entries: &mut [Self], lines: &[Line]) {
+        for index in 0..entries.len() {
+            let Some(line) = entries[index].line.map(|line| &lines[line]) else {
+                continue;
+            };
+            let Some(early) = line
+                .background
+                .iter()
+                .filter_map(|group| group.time.into_iter().chain(group.words.first().map(|word| word.time)).min())
+                .min()
+            else {
+                continue;
+            };
+            // Rows stay in the order of their starts.
+            let floor = index.checked_sub(1).map_or(0, |previous| entries[previous].start);
+            let start = early.max(floor).min(entries[index].start);
+            entries[index].start = start;
+            // A pause before the row ends where the row now begins.
+            if let Some(previous) = index.checked_sub(1)
+                && entries[previous].line.is_none()
+            {
+                entries[previous].end = entries[previous].end.min(start).max(entries[previous].start);
+            }
+        }
+    }
+
     fn collect(
         lines: &[Line],
         duration: u64,
@@ -254,12 +282,17 @@ pub(super) fn TimedLines(
     let ui = use_context::<Ui>();
     let active_lyrics = lyrics.clone();
     let rows = use_memo(use_reactive!(|(active_lyrics, options, hide_past)| {
-        Rc::new(Entry::collect(
+        let mut entries = Entry::collect(
             active_lyrics.lines(),
             options.duration,
             options.spicy,
             hide_past,
-        ))
+        );
+        // Only Spicy Lyrics shows background vocals.
+        if options.spicy {
+            Entry::lead_in(&mut entries, active_lyrics.lines());
+        }
+        Rc::new(entries)
     }));
     let boundaries = use_memo(move || {
         let mut points = rows()
@@ -484,7 +517,7 @@ fn LyricLine(
             None
         },
         Cue {
-            start: entry.start,
+            start: line.time,
             end: line.end.unwrap_or(entry.end),
             letter: None,
         },
@@ -505,7 +538,7 @@ fn LyricLine(
                 if bilingual && options.romanization == LyricsRomanization::Under && let Some(text) = &line.romanized {
                     span { class: "lyric-secondary",
                         Vocal { visual: vocal(&line.text, &line.words, Some(text),
-                            Cue { start: entry.start, end: entry.end, letter: None }, options, false),
+                            Cue { start: line.time, end: entry.end, letter: None }, options, false),
                             options, clock: clock.clone(), state, opposite: line.opposite_aligned, scale: 0.55,
                         }
                     }
@@ -831,6 +864,21 @@ mod tests {
             text: "x".into(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn a_background_vocal_ahead_of_the_lead_opens_the_row() {
+        use crate::lyrics::VocalGroup;
+        let line = |time, end| Line { time, end: Some(end), text: "lead".into(), ..Default::default() };
+        let mut second = line(9000, 11000);
+        second.background = vec![VocalGroup { time: Some(7000), end: Some(8500), text: "ah".into(), ..Default::default() }];
+        let lines = [line(1000, 3000), second];
+        let mut entries = Entry::collect(&lines, 12000, true, false);
+        Entry::lead_in(&mut entries, &lines);
+        let row = entries.iter().position(|entry| entry.line == Some(1)).unwrap();
+        assert_eq!((entries[row].start, entries[row].end), (7000, 11000));
+        assert!(entries[row - 1].line.is_none() && entries[row - 1].end == 7000, "the pause makes way");
+        assert_eq!(Cursor::at(&entries, 7500).singing, Some(row));
     }
 
     #[test]

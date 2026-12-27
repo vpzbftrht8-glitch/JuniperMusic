@@ -3,7 +3,7 @@ use dioxus::native::{CustomPaintCtx, CustomPaintSource, DeviceHandle, TextureHan
 use super::LatestFrame;
 use crate::motion::DecodedFrame;
 
-const MAX_TEXTURE_EDGE: u32 = 768;
+const MAX_TEXTURE_EDGE: u32 = 1440;
 
 fn bounded_canvas(width: u32, height: u32) -> (u32, u32) {
     let edge = width.max(height);
@@ -286,8 +286,8 @@ mod tests {
     #[test]
     fn bounds_gpu_backing_without_distorting_canvas_aspect() {
         assert_eq!(bounded_canvas(350, 280), (350, 280));
-        assert_eq!(bounded_canvas(2560, 1440), (768, 432));
-        assert_eq!(bounded_canvas(1440, 2560), (432, 768));
-        assert_eq!(bounded_canvas(1, u32::MAX), (1, 768));
+        assert_eq!(bounded_canvas(2560, 1440), (1440, 810));
+        assert_eq!(bounded_canvas(1440, 2560), (810, 1440));
+        assert_eq!(bounded_canvas(1, u32::MAX), (1, 1440));
     }
 }
