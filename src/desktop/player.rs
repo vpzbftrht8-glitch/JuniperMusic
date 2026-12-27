@@ -314,6 +314,10 @@ pub(super) struct Player {
     pub(super) artist_info: bool,
     /// The lyrics' settings window is open.
     pub(super) lyrics_options: bool,
+    /// The cover shown large over the window: its artwork and animation.
+    pub(super) zoomed_cover: Option<(String, Option<String>)>,
+    /// Lyrics from a file for this playback only, by song id.
+    one_play_lyrics: Option<(String, Arc<Lyrics>)>,
     pub(super) confirmation: Option<Confirmation>,
     pub(super) muted: bool,
     pub(super) queue_panel_open: bool,
@@ -405,6 +409,8 @@ impl Player {
             last_auto_seek: None,
             artist_info: false,
             lyrics_options: false,
+            zoomed_cover: None,
+            one_play_lyrics: None,
             confirmation: None,
             muted: false,
             queue_panel_open: false,
@@ -1291,6 +1297,9 @@ impl Player {
         self.seek = None;
         self.synced = Instant::now();
         self.refresh_cover_tone();
+        if self.one_play_lyrics.as_ref().is_some_and(|(id, _)| *id != track.id) {
+            self.one_play_lyrics = None;
+        }
         if self.lyrics_open {
             self.refresh_lyrics();
         }
@@ -1756,6 +1765,12 @@ impl Player {
             .clone()
             .filter(|_| self.lyrics_open);
         if let Some(track) = &track
+            && let Some((id, lyrics)) = &self.one_play_lyrics
+            && *id == track.id
+        {
+            self.lyrics = Some(Ok(lyrics.clone()));
+            self.send(Command::Lyrics(self.lyrics_id, None, self.settings.spicy_lyrics));
+        } else if let Some(track) = &track
             && let Some((_, lyrics)) = self
                 .lyrics_cache
                 .get(&(track.id.clone(), track.store.clone()))
@@ -1774,6 +1789,46 @@ impl Player {
                 self.settings.spicy_lyrics,
             ));
         }
+    }
+
+    /// Takes the TTML file chosen for the song `id`: kept for it, or for this playback.
+    pub(super) fn import_lyrics(&mut self, id: String, path: &std::path::Path, keep: bool) {
+        use crate::lyrics::custom;
+        let Some((text, lyrics)) = custom::open(path) else {
+            self.notice(crate::i18n::n_("В этом файле нет текста TTML."));
+            return;
+        };
+        if keep {
+            if let Err(error) = custom::keep(&id, &text) {
+                crate::journal::warn("lyrics", format!("could not keep the file: {error}"));
+                self.notice(crate::i18n::n_("Не удалось сохранить текст."));
+                return;
+            }
+            self.one_play_lyrics = None;
+        } else {
+            self.one_play_lyrics = Some((id.clone(), Arc::new(lyrics)));
+        }
+        self.reload_lyrics(&id);
+    }
+
+    /// Back to the services' lyrics for the song `id`.
+    pub(super) fn drop_own_lyrics(&mut self, id: &str) {
+        self.one_play_lyrics = None;
+        if crate::lyrics::custom::is_kept(id)
+            && let Err(error) = crate::lyrics::custom::forget(id)
+        {
+            crate::journal::warn("lyrics", format!("could not remove the file: {error}"));
+        }
+        self.reload_lyrics(id);
+    }
+
+    pub(super) fn plays_own_lyrics_once(&self, id: &str) -> bool {
+        self.one_play_lyrics.as_ref().is_some_and(|(own, _)| own == id)
+    }
+
+    fn reload_lyrics(&mut self, id: &str) {
+        self.lyrics_cache.retain(|(cached, _), _| cached != id);
+        self.refresh_lyrics();
     }
 
     pub(super) fn toggle_lyrics(&mut self) {

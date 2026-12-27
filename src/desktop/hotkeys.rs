@@ -184,7 +184,8 @@ fn function_key(key: &str) -> bool {
 pub(super) fn check(settings: &Settings, action: Action, hotkey: &Hotkey) -> Result<(), Refusal> {
     let key = hotkey.key.as_str();
     let editing = hotkey.ctrl && !hotkey.alt && matches!(key, "a" | "c" | "v" | "x" | "z" | "y");
-    let fixed = matches!(key, "Escape" | "Tab" | "Enter" | "Backspace" | "F9") || (hotkey.alt && key == "F4");
+    let fixed = matches!(key, "Escape" | "Tab" | "Enter" | "Backspace" | "F9") || (hotkey.alt && key == "F4")
+        || (hotkey.ctrl && !hotkey.alt && !hotkey.shift && key == "r");
     if editing || fixed {
         return Err(Refusal::Reserved);
     }

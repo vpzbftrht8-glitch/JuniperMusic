@@ -261,6 +261,12 @@ pub(super) fn LyricsPanel(#[props(default)] stage: bool) -> Element {
                         }
                     }
                 }
+                // In the side panel only: full screen keeps its three buttons.
+                if let Some(track) = track.as_ref().filter(|_| !stage) {
+                    ContextMenu { label: t("Свой текст TTML"), icon: "pencil", class: "lyrics-file",
+                        OwnLyricsMenu { id: track.id.clone(), once: player.plays_own_lyrics_once(&track.id) }
+                    }
+                }
                 if player.settings.extensions.lyric_stage {
                     IconButton { icon: stage_icon, label: stage_label,
                         action: move |_| ui.update(|p| p.lyrics_stage = !p.lyrics_stage)
@@ -304,4 +310,37 @@ pub(super) fn LyricsPanel(#[props(default)] stage: bool) -> Element {
           }
         }
     }
+}
+
+#[component]
+fn OwnLyricsMenu(id: String, once: bool) -> Element {
+    let ui = use_context::<Ui>();
+    let own = once || crate::lyrics::custom::is_kept(&id);
+    let choose = move |id: String, keep: bool| {
+        let owner = own_window_handle();
+        // The menu is gone by the time the file is chosen: the task must outlive it.
+        dioxus::core::spawn_forever(async move {
+            let chosen = tokio::task::spawn_blocking(move || super::super::pick_file::ttml(owner)).await;
+            if let Ok(Some(path)) = chosen {
+                ui.update(|p| p.import_lyrics(id, &path, keep));
+            }
+        });
+    };
+    let keep = id.clone();
+    let play = id.clone();
+    rsx! {
+        button { onclick: move |_| choose(keep.clone(), true), {t("Загрузить TTML и сохранить для этой песни")} }
+        button { onclick: move |_| choose(play.clone(), false), {t("Загрузить TTML только на это прослушивание")} }
+        if own {
+            hr {}
+            button { onclick: move |_| { let id = id.clone(); ui.update(|p| p.drop_own_lyrics(&id)) }, {t("Убрать свой текст")} }
+        }
+    }
+}
+
+fn own_window_handle() -> Option<isize> {
+    #[cfg(windows)]
+    return super::super::shell::window().hwnd();
+    #[cfg(not(windows))]
+    None
 }

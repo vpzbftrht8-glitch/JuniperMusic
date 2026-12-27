@@ -32,6 +32,7 @@ mod tracks;
 pub(super) use artist::ArtistInfo;
 pub(super) use collection::localized_release_date;
 pub(super) use collection::shelf_title;
+pub(super) use collection::ZoomedCover;
 pub(super) use queue::ListeningPanel;
 pub(super) use stage::LyricsStage;
 use self::{artist::*, cards::*, collection::*, queue::*, stage::*, tracks::*};

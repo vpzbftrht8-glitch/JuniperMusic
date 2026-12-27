@@ -72,7 +72,8 @@ fn song_of(track: &Track) -> Option<Song> {
         artist: clean(&track.artist),
         album: clean(&track.album),
         duration: track.duration.min(MAX_TIME),
-        art: track.art.clone().filter(|art| art.starts_with("https://") && art.len() <= MAX_URL && !art.chars().any(|c| c.is_whitespace() || c.is_control())),
+        art: track.art.clone().filter(|art| art.starts_with("https://") && art.len() <= MAX_URL && !art.chars().any(|c| c.is_whitespace() || c.is_control())
+            && !crate::catalog::artwork_url(art, 128).is_some_and(|url| crate::catalog::private_artwork(&url))),
     })
 }
 

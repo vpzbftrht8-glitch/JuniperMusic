@@ -62,7 +62,18 @@ pub(super) fn CollectionHeader(item: Collection, tracks: Vec<Track>) -> Element 
     let edit = item.clone();
     rsx! {
         header { class: "collection-hero album-hero", class: if playlist { "playlist-hero" },
-            Cover { art: item.art.clone(), playlist: playlist_art(&item), motion, pixels: 720, class: "album-art", eager: true }
+            if let Some(art) = item.art.clone() {
+                // A click shows the cover large.
+                button { class: "cover-zoom", "aria-label": t("Увеличить обложку"), title: t("Увеличить обложку"),
+                    onclick: {
+                        let zoomed = (art.clone(), motion.clone());
+                        move |_| ui.update(|p| p.zoomed_cover = Some(zoomed.clone()))
+                    },
+                    Cover { art: Some(art.clone()), playlist: playlist_art(&item), motion: motion.clone(), pixels: 720, class: "album-art", eager: true }
+                }
+            } else {
+                Cover { art: item.art.clone(), playlist: playlist_art(&item), motion, pixels: 720, class: "album-art", eager: true }
+            }
             div { class: "collection-copy",
                 if playlist { div { class: "playlist-spacer" } }
                 h1 { class: "collection-name",
@@ -191,4 +202,17 @@ pub(super) fn has_info(item: &Collection) -> bool {
         || item.origin.is_some()
         || item.born_or_formed.is_some()
         || !item.genre.is_empty()
+}
+
+#[component]
+pub(in crate::desktop) fn ZoomedCover(art: String, motion: Option<String>) -> Element {
+    let ui = use_context::<Ui>();
+    let close = move |_| ui.update(|p| p.zoomed_cover = None);
+    rsx! {
+        div { class: "modal-shade cover-zoom-shade", onclick: close,
+            div { class: "cover-zoomed",
+                Cover { art: Some(art), motion, pixels: 1600, class: "cover-large", eager: true }
+            }
+        }
+    }
 }

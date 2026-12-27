@@ -3194,10 +3194,11 @@ dependencies = [
 
 [[package]]
 name = "juniper-music"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "accesskit",
  "anyrender",
+ "anyrender_vello",
  "anyrender_vello_cpu",
  "arboard",
  "base64 0.22.1",

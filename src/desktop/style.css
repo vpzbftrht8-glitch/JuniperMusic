@@ -1032,3 +1032,10 @@ select, input:not([type="range"], [type="checkbox"], [type="search"]) {
 .station-card[data-on-air="true"] .card-play { opacity: 1; }
 .radio-note { display: flex; gap: 10px; align-items: flex-start; margin-bottom: 22px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--raised); color: var(--muted); line-height: 1.45; }
 .radio-note .glyph { flex: none; width: 18px; height: 18px; margin-top: 1px; }
+
+/* The album cover as a button, and the cover it opens over the window. */
+.cover-zoom { display: flex; flex: none; padding: 0; border: 0; background: transparent; cursor: pointer; }
+.playlist-hero .cover-zoom { align-self: flex-end; }
+.cover-zoom-shade { z-index: 7; cursor: pointer; }
+.cover-zoomed { width: min(82vw, 82vh); height: min(82vw, 82vh); display: flex; }
+.cover-zoomed .cover-large { width: 100%; height: 100%; --media-radius: 14px; border-radius: 14px; }

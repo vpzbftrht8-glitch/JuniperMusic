@@ -95,6 +95,15 @@ type Player struct {
 	plans       map[string]cachedPlan
 	targetLUFS  atomic.Int32
 	loudness    loudnessCache // accessed only by the single active song decoder
+	upload      *downloadedUpload
+}
+
+// The file of the uploaded song playing now, kept so that a seek or a replay does not
+// download it again.
+type downloadedUpload struct {
+	id, account string
+	duration    int64
+	file        *stream.Upload
 }
 
 // uploader is a resolver that can also find the files of uploaded library songs.
@@ -284,6 +293,9 @@ func (p *Player) PlayWithNext(ctx context.Context, id string, position int64, qu
 		}
 	}
 	p.job = j
+	if p.upload != nil && p.upload.id != id {
+		p.upload = nil // another song: the file's memory goes back
+	}
 	p.state = State{Status: "buffering", TrackID: id, Position: position, Volume: p.state.Volume}
 	p.mu.Unlock()
 	go p.run(j, resolver, id, quality, ahead)
@@ -370,6 +382,40 @@ func (p *Player) prepareLocked(parent context.Context, resolver Resolver, id, qu
 	}()
 }
 
+// uploadedSong is the file of an uploaded song from start seconds, downloaded once.
+func (p *Player) uploadedSong(ctx context.Context, resolver Resolver, id string, start float64) (*stream.Upload, int64, error) {
+	account := accountOf(resolver)
+	p.mu.Lock()
+	kept := p.upload
+	if kept != nil && (kept.id != id || kept.account != account) {
+		kept, p.upload = nil, nil
+	}
+	p.mu.Unlock()
+	if kept != nil {
+		file, err := kept.file.At(start)
+		return file, kept.duration, err
+	}
+	files, ok := resolver.(uploader)
+	if !ok {
+		return nil, 0, errors.New("uploaded songs are not supported")
+	}
+	where, err := files.Upload(ctx, id)
+	if err != nil {
+		return nil, 0, err
+	}
+	file, err := stream.PrepareUpload(ctx, where.URL, where.Extension, start)
+	if err != nil {
+		return nil, 0, err
+	}
+	p.mu.Lock()
+	// A download that a newer song has replaced must not take that song's place.
+	if ctx.Err() == nil {
+		p.upload = &downloadedUpload{id, account, where.DurationMs, file}
+	}
+	p.mu.Unlock()
+	return file, where.DurationMs, nil
+}
+
 func (p *Player) run(j *job, resolver Resolver, id, quality string, ahead *preparedTrack) {
 	defer close(j.done)
 	var keys Keys
@@ -405,18 +451,9 @@ func (p *Player) run(j *job, resolver Resolver, id, quality string, ahead *prepa
 		ahead.cancel()
 	}
 	if err == nil && uploaded && j.ctx.Err() == nil {
-		files, ok := resolver.(uploader)
-		if !ok {
-			err = errors.New("uploaded songs are not supported")
-		} else {
-			var file catalog.Upload
-			if file, err = files.Upload(j.ctx, id); err == nil {
-				duration = file.DurationMs
-				var ready *stream.Upload
-				if ready, err = stream.PrepareUpload(j.ctx, file.URL, file.Extension, float64(j.offset)/1000); err == nil {
-					input = ready
-				}
-			}
+		var ready *stream.Upload
+		if ready, duration, err = p.uploadedSong(j.ctx, resolver, id, float64(j.offset)/1000); err == nil {
+			input = ready
 		}
 	}
 	if err == nil && input == nil && j.ctx.Err() == nil {

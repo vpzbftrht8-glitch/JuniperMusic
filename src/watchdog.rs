@@ -1,5 +1,6 @@
-//! Restarts Juniper on Ctrl+R, or when its window has stopped answering. It runs on its own
-//! thread, so it works while the interface is frozen.
+//! Restarts Juniper when its window has stopped answering, at once on Ctrl+R. It runs on its own
+//! thread, so it works while the interface is frozen. A window that still answers handles
+//! Ctrl+R itself, without closing (desktop/shell).
 
 /// Checks in a row, one every [`PERIOD_MS`], without an answer before a restart: 30 seconds.
 #[cfg(any(windows, test))]
@@ -85,7 +86,7 @@ mod windows_watchdog {
             let answered = answers(window);
             // Ctrl+R alone: AltGr reads as Ctrl+Alt.
             let keys = down(VK_CONTROL) && down(VK_R) && !down(VK_MENU) && !down(VK_SHIFT);
-            if keys && !pressed && ours_in_front(answered) {
+            if keys && !pressed && !answered && ours_in_front(answered) {
                 restart("Ctrl+R");
             }
             pressed = keys;

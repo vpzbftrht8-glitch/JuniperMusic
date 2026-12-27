@@ -992,3 +992,12 @@ Apple Music не подтвердил изменение. Перед повто�
 Добавлено 10 участков пропуска	All 10 skip sections are in use
 Spotify (из кэша)	Spotify (cached)
 Яндекс Музыка + Spotify (из кэша)	Yandex Music + Spotify (cached)
+# Own lyrics files and covers
+Свой файл TTML	Own TTML file
+Свой текст TTML	Own TTML lyrics
+В этом файле нет текста TTML.	There are no TTML lyrics in this file.
+Не удалось сохранить текст.	Couldn't save the lyrics.
+Загрузить TTML и сохранить для этой песни	Load TTML and keep it for this song
+Загрузить TTML только на это прослушивание	Load TTML for this playback only
+Убрать свой текст	Remove own lyrics
+Увеличить обложку	Enlarge cover

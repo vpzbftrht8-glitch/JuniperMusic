@@ -1,4 +1,5 @@
-// Modified by JuniperMusic to release textures when a custom paint source is unmounted.
+// Modified by JuniperMusic to release textures when a custom paint source is unmounted, and to
+// rebuild the GPU state after it stops giving frames (see `health`).
 use anyrender::{WindowHandle, WindowRenderer};
 use debug_timer::debug_timer;
 use peniko::Color;
@@ -6,7 +7,7 @@ use rustc_hash::FxHashMap;
 
 use crate::image_cache::{ImageTextures, Uploads};
 use std::{
-    sync::{Arc, atomic::{self, AtomicU64}},
+    sync::{Arc, atomic::{self, AtomicBool, AtomicU64}},
     time::{Duration, Instant},
 };
 use vello::{
@@ -25,6 +26,48 @@ use crate::{
 };
 
 static PAINT_SOURCE_ID: AtomicU64 = AtomicU64::new(0);
+
+/// What the application and the renderer tell each other: the renderer is out of the
+/// application's reach behind dioxus-native.
+pub mod health {
+    use std::sync::{OnceLock, atomic::{AtomicBool, Ordering}};
+
+    pub(super) static RESET: AtomicBool = AtomicBool::new(false);
+    pub(super) static REFRESH: AtomicBool = AtomicBool::new(false);
+    pub(super) static BROKEN: AtomicBool = AtomicBool::new(false);
+    static LOG: OnceLock<fn(String)> = OnceLock::new();
+
+    /// Throw the GPU device away and start over at the next frame.
+    pub fn request_reset() {
+        RESET.store(true, Ordering::Relaxed);
+    }
+
+    /// Set the window's swapchain up again at the next frame, as after a resize.
+    pub fn request_refresh() {
+        REFRESH.store(true, Ordering::Relaxed);
+    }
+
+    /// The last frame did not reach the screen: keep asking for one.
+    pub fn broken() -> bool {
+        BROKEN.load(Ordering::Relaxed)
+    }
+
+    pub fn set_logger(log: fn(String)) {
+        let _ = LOG.set(log);
+    }
+
+    pub(super) fn log(message: String) {
+        match LOG.get() {
+            Some(log) => log(message),
+            None => eprintln!("{message}"),
+        }
+    }
+}
+
+/// Frames in a row that may fail before the GPU state is rebuilt.
+const MAX_FAILURES: u32 = 8;
+/// How long a rebuild is left to work before another one.
+const RESET_PAUSE: Duration = Duration::from_secs(3);
 
 struct FrameProbe {
     sample_start: Instant,
@@ -113,6 +156,12 @@ pub struct VelloWindowRenderer {
 
     custom_paint_sources: FxHashMap<u64, RegisteredPaintSource>,
     image_textures: ImageTextures,
+
+    size: (u32, u32),
+    /// Set by the current device's callbacks; each device has its own.
+    lost: Arc<AtomicBool>,
+    failures: u32,
+    last_reset: Option<Instant>,
 }
 impl VelloWindowRenderer {
     #[allow(clippy::new_without_default)]
@@ -137,6 +186,10 @@ impl VelloWindowRenderer {
             splitter: Splitter::default(),
             custom_paint_sources: FxHashMap::default(),
             image_textures: ImageTextures::default(),
+            size: (0, 0),
+            lost: Arc::default(),
+            failures: 0,
+            last_reset: None,
         }
     }
 
@@ -172,19 +225,13 @@ impl VelloWindowRenderer {
     }
 }
 
-impl WindowRenderer for VelloWindowRenderer {
-    type ScenePainter<'a>
-        = VelloScenePainter<'a, 'a>
-    where
-        Self: 'a;
-
-    fn is_active(&self) -> bool {
-        matches!(self.render_state, RenderState::Active(_))
-    }
-
-    fn resume(&mut self, window_handle: Arc<dyn WindowHandle>, width: u32, height: u32) {
+impl VelloWindowRenderer {
+    /// Sets up the GPU for the window. `false` leaves the renderer suspended.
+    fn try_resume(&mut self, window_handle: Arc<dyn WindowHandle>, width: u32, height: u32) -> bool {
+        self.window_handle = Some(window_handle.clone());
+        self.size = (width, height);
         // Create wgpu_context::SurfaceRenderer
-        let render_surface = pollster::block_on(self.wgpu_context.create_surface(
+        let surface = pollster::block_on(self.wgpu_context.create_surface(
             window_handle.clone(),
             SurfaceRendererConfiguration {
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
@@ -201,11 +248,35 @@ impl WindowRenderer for VelloWindowRenderer {
                     | TextureUsages::TEXTURE_BINDING
                     | TextureUsages::RENDER_ATTACHMENT,
             }),
-        ))
-        .expect("Error creating surface");
+        ));
+        let render_surface = match surface {
+            Ok(surface) => surface,
+            Err(error) => {
+                health::log(format!("could not create the window surface: {error:?}"));
+                return false;
+            }
+        };
+
+        // A lost or exhausted device is reported here; unhandled, an error would end the app.
+        self.lost = Arc::default();
+        let lost = self.lost.clone();
+        render_surface.device().set_device_lost_callback(move |reason, message| {
+            health::log(format!("GPU device lost ({reason:?}): {message}"));
+            lost.store(true, atomic::Ordering::Relaxed);
+        });
+        let lost = self.lost.clone();
+        let reported = AtomicU64::new(0);
+        render_surface.device().on_uncaptured_error(Box::new(move |error| {
+            if reported.fetch_add(1, atomic::Ordering::Relaxed) < 8 {
+                health::log(format!("GPU error: {error}"));
+            }
+            if matches!(error, wgpu::Error::OutOfMemory { .. }) {
+                lost.store(true, atomic::Ordering::Relaxed);
+            }
+        }));
 
         // Create vello::Renderer
-        let renderer = VelloRenderer::new(
+        let renderer = match VelloRenderer::new(
             render_surface.device(),
             RendererOptions {
                 antialiasing_support: AaSupport::all(),
@@ -214,8 +285,13 @@ impl WindowRenderer for VelloWindowRenderer {
                 // TODO: add pipeline cache
                 pipeline_cache: None,
             },
-        )
-        .unwrap();
+        ) {
+            Ok(renderer) => renderer,
+            Err(error) => {
+                health::log(format!("could not create the renderer: {error}"));
+                return false;
+            }
+        };
 
         // Resume custom paint sources
         let device_handle = &render_surface.device_handle;
@@ -230,13 +306,63 @@ impl WindowRenderer for VelloWindowRenderer {
 
         let blitter = wgpu::util::TextureBlitter::new(render_surface.device(), render_surface.config.format);
         // Set state to Active
-        self.window_handle = Some(window_handle);
         self.render_state = RenderState::Active(ActiveRenderState {
             renderer,
             render_surface,
             blitter,
             glass: None,
         });
+        true
+    }
+
+    /// Starts over with a new device when one was asked for or the current one is broken.
+    fn maintain(&mut self) {
+        let asked = health::RESET.swap(false, atomic::Ordering::Relaxed);
+        let refresh = health::REFRESH.swap(false, atomic::Ordering::Relaxed);
+        let broken = self.lost.load(atomic::Ordering::Relaxed)
+            || self.failures >= MAX_FAILURES
+            || (refresh && self.failures > 0)
+            || (health::broken() && !self.is_active());
+        let rested = self.last_reset.is_none_or(|at| at.elapsed() >= RESET_PAUSE);
+        if (asked || broken && rested) && let Some(window) = self.window_handle.clone() {
+            health::log(format!("rebuilding the renderer (asked: {asked}, failed frames: {})", self.failures));
+            self.last_reset = Some(Instant::now());
+            self.suspend();
+            self.wgpu_context.device_pool.clear();
+            let (width, height) = self.size;
+            if self.try_resume(window, width, height) {
+                self.failures = 0;
+                health::BROKEN.store(false, atomic::Ordering::Relaxed);
+            } else {
+                health::BROKEN.store(true, atomic::Ordering::Relaxed);
+            }
+        } else if refresh && let RenderState::Active(state) = &self.render_state {
+            let surface = &state.render_surface;
+            surface.surface.configure(surface.device(), &surface.config);
+        }
+    }
+
+    fn failed(&mut self, why: &str) {
+        if self.failures == 0 {
+            health::log(format!("a frame did not reach the screen: {why}"));
+        }
+        self.failures = self.failures.saturating_add(1);
+        health::BROKEN.store(true, atomic::Ordering::Relaxed);
+        // What the frame recorded is dropped, or the next one would draw it twice.
+        self.scene.reset();
+        self.splitter.segments.clear();
+        self.splitter.reset();
+    }
+}
+
+impl WindowRenderer for VelloWindowRenderer {
+    type ScenePainter<'a>
+        = VelloScenePainter<'a, 'a>
+    where
+        Self: 'a;
+
+    fn is_active(&self) -> bool {
+        matches!(self.render_state, RenderState::Active(_))
     }
 
     fn suspend(&mut self) {
@@ -251,7 +377,14 @@ impl WindowRenderer for VelloWindowRenderer {
         self.render_state = RenderState::Suspended;
     }
 
+    fn resume(&mut self, window_handle: Arc<dyn WindowHandle>, width: u32, height: u32) {
+        self.try_resume(window_handle, width, height);
+    }
+
     fn set_size(&mut self, width: u32, height: u32) {
+        if width != 0 && height != 0 {
+            self.size = (width, height);
+        }
         if width != 0 && height != 0
             && let RenderState::Active(state) = &mut self.render_state
             && (state.render_surface.config.width, state.render_surface.config.height) != (width, height)
@@ -262,6 +395,7 @@ impl WindowRenderer for VelloWindowRenderer {
 
     fn render<F: FnOnce(&mut Self::ScenePainter<'_>)>(&mut self, draw_fn: F) {
         let render_start = self.frame_probe.as_ref().map(|_| Instant::now());
+        self.maintain();
         let RenderState::Active(state) = &mut self.render_state else {
             return;
         };
@@ -271,13 +405,13 @@ impl WindowRenderer for VelloWindowRenderer {
             Ok(frame) => frame,
             Err(SurfaceError::Lost | SurfaceError::Outdated) => {
                 render_surface.surface.configure(render_surface.device(), &render_surface.config);
-                let Ok(frame) = render_surface.surface.get_current_texture() else { return };
+                let Ok(frame) = render_surface.surface.get_current_texture() else {
+                    return self.failed("the swapchain was lost");
+                };
                 frame
             }
-            Err(SurfaceError::Timeout | SurfaceError::Other) => return,
-            Err(SurfaceError::OutOfMemory) => {
-                eprintln!("Vello could not acquire a frame: GPU memory exhausted");
-                return;
+            Err(error @ (SurfaceError::Timeout | SurfaceError::Other | SurfaceError::OutOfMemory)) => {
+                return self.failed(&error.to_string());
             }
         };
         let target = render_surface.target_texture_view();
@@ -310,10 +444,9 @@ impl WindowRenderer for VelloWindowRenderer {
         for (index, segment) in segments.iter().enumerate() {
             let glass = state.glass.get_or_insert_with(|| GlassRenderer::new(device));
             let view = if index == 0 { target.clone() } else { glass.overlay(device, size) };
-            state
-                .renderer
-                .render_to_texture(device, queue, &segment.scene, &view, &params)
-                .expect("failed to render to texture");
+            if let Err(error) = state.renderer.render_to_texture(device, queue, &segment.scene, &view, &params) {
+                return self.failed(&error.to_string());
+            }
             let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("Glass"),
             });
@@ -328,10 +461,9 @@ impl WindowRenderer for VelloWindowRenderer {
             Some(glass) if !segments.is_empty() => glass.overlay(device, size),
             _ => target.clone(),
         };
-        state
-            .renderer
-            .render_to_texture(device, queue, &self.scene, &view, &params)
-            .expect("failed to render to texture");
+        if let Err(error) = state.renderer.render_to_texture(device, queue, &self.scene, &view, &params) {
+            return self.failed(&error.to_string());
+        }
         timer.record_time("render");
 
         let mut encoder = render_surface.device().create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -350,6 +482,8 @@ impl WindowRenderer for VelloWindowRenderer {
         );
         render_surface.queue().submit([encoder.finish()]);
         frame.present();
+        self.failures = 0;
+        health::BROKEN.store(false, atomic::Ordering::Relaxed);
         if let (Some(probe), Some(render_start)) = (&mut self.frame_probe, render_start) {
             probe.presented(render_start);
         }

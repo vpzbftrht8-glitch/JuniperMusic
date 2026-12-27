@@ -13,6 +13,37 @@ pub(super) struct Launcher {
     /// The element focused before `Action::TakeFocus`.
     pub(super) returned_focus: Option<(usize, u64)>,
     pub(super) probe: Option<FrameProbe>,
+    pub(super) pace: Pace,
+}
+
+/// Behind another window, often a game, the picture is redrawn only this often.
+const BACKGROUND_FRAME: Duration = Duration::from_millis(250);
+/// How often a frame is asked for while the last one did not reach the screen.
+const RETRY_FRAME: Duration = Duration::from_millis(500);
+
+/// How often the window draws.
+#[derive(Default)]
+pub(super) struct Pace {
+    pub(super) background: bool,
+    pub(super) painted: Option<Instant>,
+    /// A frame held back in the background, and when it may be drawn.
+    pub(super) deferred: Option<Instant>,
+}
+
+impl Pace {
+    /// Whether a frame may be drawn now; a held one is remembered for later.
+    pub(super) fn allow(&mut self, now: Instant) -> bool {
+        if self.background
+            && let Some(painted) = self.painted
+            && now < painted + BACKGROUND_FRAME
+        {
+            self.deferred = Some(painted + BACKGROUND_FRAME);
+            return false;
+        }
+        self.painted = Some(now);
+        self.deferred = None;
+        true
+    }
 }
 
 /// `JUNIPER_FRAME_PROBE=1` prints whole-frame timings: poll, style, layout, paint and present.
@@ -291,6 +322,33 @@ impl ApplicationHandler<BlitzShellEvent> for Launcher {
             self.notify(id, WindowEvent::CloseRequested);
             return;
         }
+        if let NativeEvent::KeyboardInput { event: key, .. } = &event {
+            // Tab moved the focus to a slider or a button, and Space then worked that control
+            // instead of pausing. It does nothing here.
+            if matches!(key.logical_key, WinitKey::Named(NamedKey::Tab)) {
+                return;
+            }
+            // Ctrl+R draws the window from scratch and keeps the application running.
+            let modifiers = view.keyboard_modifiers.state();
+            if key.physical_key == PhysicalKey::Code(KeyCode::KeyR)
+                && modifiers.control_key()
+                && !(modifiers.alt_key() || modifiers.shift_key() || modifiers.super_key())
+            {
+                if key.state.is_pressed() && !key.repeat {
+                    anyrender_vello::health::request_reset();
+                    view.request_redraw();
+                }
+                return;
+            }
+        }
+        if let NativeEvent::Focused(focused) = event {
+            self.pace.background = !focused;
+            // The picture may have gone stale behind a full-screen game.
+            if focused {
+                anyrender_vello::health::request_refresh();
+            }
+            view.request_redraw();
+        }
         // Blitz's own wheel handling scrolls 20 px a notch; this one scrolls like Windows apps.
         if let NativeEvent::MouseWheel { delta, .. } = event {
             self.scrolls.clear();
@@ -364,11 +422,9 @@ impl ApplicationHandler<BlitzShellEvent> for Launcher {
                 let focus = doc.get_focussed_node_id().and_then(|id| doc.get_node(id));
                 let element = focus.and_then(|node| node.element_data());
                 let text_input = element.is_some_and(|element| element.text_input_data().is_some());
+                // A clicked button or slider keeps the focus; Space still pauses.
                 let control = element.is_some_and(|element| {
-                    element.name.local == blitz_dom::local_name!("button")
-                        || element
-                            .attr(blitz_dom::LocalName::from("role"))
-                            .is_some_and(|role| matches!(role, "slider" | "switch" | "combobox"))
+                    element.attr(blitz_dom::LocalName::from("role")) == Some("combobox")
                 });
                 shortcut(
                     &event.logical_key,
@@ -398,7 +454,12 @@ impl ApplicationHandler<BlitzShellEvent> for Launcher {
             return;
         }
         let redraw = matches!(event, NativeEvent::RedrawRequested);
-        let occlusion = matches!(event, NativeEvent::Occluded(_) | NativeEvent::Resized(_));
+        if redraw && !self.pace.allow(Instant::now()) {
+            view.poll();
+            return;
+        }
+        let occlusion = matches!(event,
+            NativeEvent::Occluded(_) | NativeEvent::Resized(_) | NativeEvent::Focused(_));
         let started = (redraw && self.probe.is_some()).then(Instant::now);
         if redraw {
             view.poll();
@@ -417,7 +478,8 @@ impl ApplicationHandler<BlitzShellEvent> for Launcher {
         if (redraw || occlusion)
             && let Some(view) = self.app.windows.get_mut(&id)
         {
-            let visible = self.window.as_ref().is_some_and(Window::is_visible);
+            // Animated covers rest in the background, with their decoders.
+            let visible = !self.pace.background && self.window.as_ref().is_some_and(Window::is_visible);
             super::super::super::artwork::refresh_visibility(
                 view.downcast_doc_mut::<DioxusDocument>(),
                 visible,
@@ -475,6 +537,22 @@ impl ApplicationHandler<BlitzShellEvent> for Launcher {
                 self.refresh_hover();
             } else {
                 wake = Some(due);
+            }
+        }
+        if let Some(window) = self.window.as_ref().filter(|window| window.is_visible()) {
+            if anyrender_vello::health::broken() {
+                if self.pace.painted.is_none_or(|painted| now >= painted + RETRY_FRAME) {
+                    window.native.request_redraw();
+                }
+                wake = Some(wake.map_or(now + RETRY_FRAME, |wake| wake.min(now + RETRY_FRAME)));
+            }
+            if let Some(due) = self.pace.deferred {
+                if now >= due {
+                    self.pace.deferred = None;
+                    window.native.request_redraw();
+                } else {
+                    wake = Some(wake.map_or(due, |wake| wake.min(due)));
+                }
             }
         }
         event_loop.set_control_flow(wake.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
@@ -625,7 +703,9 @@ pub(super) fn run(app: fn() -> Element, settings: &Settings, event_loop: winit::
     let attributes = attributes.with_undecorated_shadow(true);
     let config =
         WindowConfig::with_attributes(Box::new(doc), DioxusNativeWindowRenderer::new(), attributes);
+    anyrender_vello::health::set_logger(|message| crate::journal::warn("renderer", message));
     let mut launcher = Launcher {
+        pace: Pace::default(),
         app: BlitzApplication::new(proxy),
         pending: Some(config),
         window: None,

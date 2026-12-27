@@ -10,6 +10,7 @@ mod pages;
 mod player;
 mod playlists;
 mod main_artist;
+mod pick_file;
 mod plugins;
 mod preferences;
 pub(crate) mod release_date;
@@ -554,6 +555,7 @@ fn PlaybackFeedback() -> Element {
             div { class: "toast", controls::Loading { label: t("Подбираем треки для волны…"), inline: true } }
         }
         if player.lyrics_options && player.lyrics_open { preferences::LyricsOptions {} }
+        if let Some((art, motion)) = player.zoomed_cover.clone() { pages::ZoomedCover { art, motion } }
         if player.confirmation.is_some() { Confirm {} }
     }
 }

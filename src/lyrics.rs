@@ -5,6 +5,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 
+pub(crate) mod custom;
 mod romanization;
 pub(crate) mod spicy;
 mod ttml;
@@ -72,6 +73,8 @@ pub enum Provider {
     Lrclib,
     SpicyCommunity,
     Spotify,
+    /// A TTML file the listener brought.
+    File,
     #[default]
     Unknown,
 }
@@ -83,6 +86,7 @@ impl Provider {
             Self::Lrclib => "LRCLIB",
             Self::SpicyCommunity => "Spicy Lyrics",
             Self::Spotify => "Spotify",
+            Self::File => t("Свой файл TTML"),
             Self::Unknown => t("Неизвестный источник"),
         }
     }
@@ -180,6 +184,9 @@ pub async fn fetch(
     catalog: Option<&Catalog>,
     mode: SpicyMode,
 ) -> Result<Lyrics, LyricsError> {
+    if let Some(own) = custom::kept(&track.id) {
+        return Ok(own);
+    }
     let apple = async {
         match catalog {
             Some(catalog) => apple_lyrics(track, catalog).await,

@@ -1709,6 +1709,10 @@ fn run_shortcut(ui: Ui, key: Key, modifiers: Modifiers) -> bool {
             ui.update(|p| p.lyrics_options = false);
             return true;
         }
+        if ui.player.peek().zoomed_cover.is_some() {
+            ui.update(|p| p.zoomed_cover = None);
+            return true;
+        }
     }
     if ui.player.peek().playlists.open() { return true; }
     if key == Key::Escape && search::is_open(ui) {

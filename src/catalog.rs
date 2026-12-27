@@ -22,7 +22,7 @@ mod stations;
 
 pub use api::{http_client, limited_body};
 pub(crate) use api::public_music_url;
-pub use artwork::artwork_url;
+pub use artwork::{artwork_identity, artwork_url, private_artwork};
 use self::{api::*, artwork::*, library::*, snapshot::*};
 #[cfg(test)]
 use self::{search::*, stations::*};
@@ -419,6 +419,8 @@ impl Attributes {
 #[serde(default, rename_all = "camelCase")]
 struct EditorialVideo {
     motion_detail_square: Option<MotionAsset>,
+    #[serde(rename = "motionSquareVideo1x1")]
+    motion_square_video: Option<MotionAsset>,
     #[serde(rename = "motionTallVideo3x4")]
     motion_tall_video: Option<MotionAsset>,
     #[serde(alias = "motionArtistFullScreen", alias = "motionDetailWide", alias = "motionArtist16x9")]
@@ -678,8 +680,8 @@ impl Resource {
             motion_square: attributes
                 .editorial_video
                 .as_ref()
-                .and_then(|video| video.motion_detail_square.as_ref())
-                .and_then(MotionAsset::manifest),
+                .and_then(|video| video.motion_detail_square.as_ref().and_then(MotionAsset::manifest)
+                    .or_else(|| video.motion_square_video.as_ref().and_then(MotionAsset::manifest))),
             motion_tall: attributes
                 .editorial_video
                 .as_ref()
@@ -828,6 +830,13 @@ mod tests {
         assert!(artwork_url("https://is1-ssl.mzstatic.com/a.jpg?l=en&token=example", 64).is_none());
         assert!(artwork_url("https://is1-ssl.mzstatic.com/a.jpg?token=example", 64).is_none());
         assert!(artwork_url("https://mzstatic.com.other.test/a.png", 64).is_none());
+        // An uploaded song's cover: signed, private, and the same file under any signature.
+        let first = artwork_url("https://store-1.blobstore.apple.com/a/b?X-Amz-Expires=86399&X-Amz-Signature=1", 64).unwrap();
+        let later = artwork_url("https://store-1.blobstore.apple.com/a/b?X-Amz-Signature=2", 64).unwrap();
+        assert!(private_artwork(&first));
+        assert_eq!(artwork_identity(&first), artwork_identity(&later));
+        assert!(artwork_url("http://store-1.blobstore.apple.com/a", 64).is_none());
+        assert!(artwork_url("https://blobstore.apple.com.other.test/a", 64).is_none());
     }
 
     #[test]

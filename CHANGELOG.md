@@ -7,6 +7,24 @@ All notable changes to Juniper Music are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.2.5] - 2026-12-27
+
+### Added
+- Your own TTML lyrics: kept for a song, or used for one playback.
+- A click on an album or playlist cover shows it large.
+- Covers of songs you uploaded to your cloud library.
+
+### Changed
+- Ctrl+R draws the window from scratch without closing Juniper; it restarts only a window that
+  has stopped answering.
+- Behind other windows the picture is redrawn a few times a second and animated covers rest.
+- Tab does nothing, and Space pauses even after a button or slider was clicked.
+- Seeking in an uploaded song no longer downloads it again.
+
+### Fixed
+- Albums and playlists opened from their pages had no animated cover.
+- A picture that froze while the GPU was busy is rebuilt.
+
 ## [0.2.4] - 2026-12-26
 
 ### Fixed

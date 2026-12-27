@@ -27,6 +27,15 @@ type Upload struct {
 	start float64
 }
 
+// At is the same downloaded file, ready to decode from start seconds. The data is shared and
+// only ever read.
+func (u *Upload) At(start float64) (*Upload, error) {
+	if math.IsNaN(start) || math.IsInf(start, 0) || start < 0 {
+		return nil, errors.New("seek outside track")
+	}
+	return &Upload{u.data, u.mp3, start}, nil
+}
+
 // PrepareUpload downloads the file at url. No subscriber token is sent with it.
 func PrepareUpload(ctx context.Context, url, extension string, start float64) (*Upload, error) {
 	if extension != "mp3" && extension != "m4a" {
