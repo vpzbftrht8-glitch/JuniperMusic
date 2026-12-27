@@ -759,9 +759,11 @@ time { font-variant-numeric: tabular-nums; }
 .queue-tabs button { flex: 1; text-align: center; padding: 5px 8px; }
 .queue-tabs button[aria-pressed="true"] { background: var(--raised); color: var(--text); }
 .queue-heading h2 { font-size: var(--type-headline); line-height: var(--line-headline); letter-spacing: var(--track-headline); }
+.queue-heading h2, .queue-length { white-space: nowrap; }
 .queue-length { color: var(--muted); font-variant-numeric: tabular-nums; font-size: var(--type-secondary); margin-inline-start: auto; }
 .queue-clear { color: var(--accent-text); font-size: var(--type-secondary); font-weight: var(--weight-medium); padding: 4px 8px; border-radius: 6px; }
 .queue-clear:hover { background: var(--hover); }
+.own-queue { margin-bottom: 14px; padding: 8px 8px 4px; border-radius: 10px; background: var(--surface); border: 1px solid var(--hover); }
 .lyrics-panel {
     display: grid; grid-template-rows: auto minmax(0, 1fr);
     width: var(--listen-panel-width, clamp(274px, 34vw, 420px)); padding: 0; overflow: hidden;

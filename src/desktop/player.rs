@@ -47,9 +47,8 @@ impl Login {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum QueueTab {
+    /// What is up next, the listener's own queue included.
     Next,
-    /// The listener's own queue.
-    Own,
     History,
 }
 
@@ -1513,7 +1512,7 @@ impl Player {
                 // A queue that has just come to be shows itself.
                 if first && !self.queue_panel_open && !self.lyrics_open && !self.lyrics_stage && !self.settings.mini && self.view != View::Queue {
                     self.queue_panel_open = true;
-                    self.queue_tab = QueueTab::Own;
+                    self.queue_tab = QueueTab::Next;
                 }
                 self.changed();
                 self.notice(t("Трек добавлен в очередь."));

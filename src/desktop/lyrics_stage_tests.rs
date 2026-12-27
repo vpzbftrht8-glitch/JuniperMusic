@@ -692,7 +692,8 @@ fn q_on_a_track_menu_fills_the_own_queue() {
     doc.settle();
     for (row, id) in [(2, "4"), (3, "5")] {
         let rows = doc.rects(".listen-panel .track-row");
-        let rect = &rows[row];
+        // Their own queue is listed first, so the other rows move down as it grows.
+        let rect = &rows[ui.player.peek().settings.queue.own().count() + row];
         doc.right_click(rect.x + 60.0, rect.y + rect.height / 2.0);
         doc.settle();
         doc.screenshot(&format!("own-queue-menu-{id}"));
@@ -702,21 +703,19 @@ fn q_on_a_track_menu_fills_the_own_queue() {
     }
     let own: Vec<_> = ui.player.peek().settings.queue.own().map(|(_, track)| track.id.clone()).collect();
     assert_eq!(own, ["4", "5"], "each goes after the last");
-    assert_eq!(doc.rects(".listen-panel .track-row").len(), 4, "the songs added from the list stay in it too");
-    doc.update(|| ui.update(|p| p.queue_tab = QueueTab::Own));
-    doc.settle();
-    assert_eq!(doc.rects(".listen-panel .track-row").len(), 2);
-    doc.screenshot("own-queue-tab");
+    assert_eq!(doc.rects(".listen-panel .track-row").len(), 6, "the songs added from the list stay in it too");
+    assert_eq!(doc.rects(".listen-panel .own-queue .track-row").len(), 2);
+    doc.screenshot("own-queue-block");
 
-    // With the panel shut, the first song of a new queue opens it on that queue.
+    // With the panel shut, the first song of a new queue opens it.
     doc.update(|| ui.update(|p| {
         p.clear_own_queue();
         p.toggle_queue_panel();
-        p.queue_tab = QueueTab::Next;
+        p.queue_tab = QueueTab::History;
         let track = p.settings.queue.upcoming[0].clone();
         p.track_action(&track, TrackAction::Queue);
     }));
     doc.settle();
-    assert_eq!(ui.player.peek().queue_tab, QueueTab::Own);
-    assert_eq!(doc.rects(".listen-panel .track-row").len(), 1);
+    assert_eq!(ui.player.peek().queue_tab, QueueTab::Next);
+    assert_eq!(doc.rects(".listen-panel .own-queue .track-row").len(), 1);
 }

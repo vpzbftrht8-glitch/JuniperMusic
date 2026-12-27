@@ -9,43 +9,67 @@ pub(super) fn Queue(#[props(default)] panel: bool) -> Element {
     let _ = ui.queue.read();
     let player = ui.player.peek();
     let queue = &player.settings.queue;
-    let has_own = queue.own().next().is_some();
-    let tab = match player.queue_tab {
-        QueueTab::Own if !has_own => QueueTab::Next,
-        tab => tab,
-    };
-    let (positions, tracks): (Vec<usize>, Vec<_>) = match tab {
-        QueueTab::Next => queue.rest().map(|(index, track)| (index, track.clone())).unzip(),
-        QueueTab::Own => queue.own().map(|(index, track)| (index, track.clone())).unzip(),
-        QueueTab::History => (Vec::new(), queue.recent().cloned().collect()),
-    };
-    let history = tab == QueueTab::History;
-    let remaining = tracks
-        .iter()
-        .fold(0_u64, |total, track| total.saturating_add(track.duration));
-    let heading = match tab {
-        QueueTab::Next => t("На очереди"),
-        QueueTab::Own => t("Моя очередь"),
-        QueueTab::History => t("История"),
-    };
-    let tabs = [
-        Some((QueueTab::Next, t("Далее"))),
-        has_own.then(|| (QueueTab::Own, t("Моя очередь"))),
-        Some((QueueTab::History, t("История"))),
-    ];
-    let listed = tracks.clone();
+    // Their own queue is no tab of its own: it has a block above what else is up next.
+    let history = player.queue_tab == QueueTab::History;
+    let own = queue.own().next().is_some();
+    let rest = queue.rest().next().is_some();
     rsx! {
         div { class: "queue-header",
             if !panel { h1 { {t("Очередь")} } }
             div { class: "tabs queue-tabs", "aria-label": t("Прослушивание"),
-                for (value, label) in tabs.into_iter().flatten() {
-                    button { key: "{label}", "aria-pressed": (tab == value).to_string(), onclick: move |_| ui.update(|p| p.queue_tab = value), "{label}" }
+                for (value, label) in [(QueueTab::Next, t("Очередь")), (QueueTab::History, t("История"))] {
+                    button { key: "{label}", "aria-pressed": (player.queue_tab == value).to_string(), onclick: move |_| ui.update(|p| p.queue_tab = value), "{label}" }
                 }
             }
             if panel {
                 IconButton { icon: "close", label: t("Закрыть очередь"), action: move |_| ui.update(Player::toggle_queue_panel) }
             }
         }
+        if history {
+            QueueList { part: QueuePart::History }
+        } else {
+            if own {
+                div { class: "own-queue", QueueList { part: QueuePart::Own } }
+            }
+            if rest || !own {
+                QueueList { part: QueuePart::Rest }
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum QueuePart {
+    /// The listener's own queue.
+    Own,
+    Rest,
+    History,
+}
+
+/// One list of the queue under its heading.
+#[component]
+fn QueueList(part: QueuePart) -> Element {
+    let ui = use_context::<Ui>();
+    let _ = ui.structure.read();
+    let _ = ui.queue.read();
+    let player = ui.player.peek();
+    let queue = &player.settings.queue;
+    let (positions, tracks): (Vec<usize>, Vec<_>) = match part {
+        QueuePart::Own => queue.own().map(|(index, track)| (index, track.clone())).unzip(),
+        QueuePart::Rest => queue.rest().map(|(index, track)| (index, track.clone())).unzip(),
+        QueuePart::History => (Vec::new(), queue.recent().cloned().collect()),
+    };
+    let history = part == QueuePart::History;
+    let remaining = tracks
+        .iter()
+        .fold(0_u64, |total, track| total.saturating_add(track.duration));
+    let heading = match part {
+        QueuePart::Own => t("Моя очередь"),
+        QueuePart::Rest => t("Очередь"),
+        QueuePart::History => t("История"),
+    };
+    let listed = tracks.clone();
+    rsx! {
         div { class: "queue-heading",
             h2 { "{heading}" }
             if !history && remaining > 0 && player.settings.extensions.queue_time {
@@ -57,7 +81,7 @@ pub(super) fn Queue(#[props(default)] panel: bool) -> Element {
                 IconButton { icon: "playlist", label: t("Добавить очередь в плейлист"), disabled: !player.has_catalog() || player.playlists.busy(),
                     action: move |_| ui.update(|p| p.choose_playlist(listed.clone())) }
                 button { class: "queue-clear", onclick: move |_| ui.update(|p| {
-                    let own = tab == QueueTab::Own;
+                    let own = part == QueuePart::Own;
                     if p.settings.confirm_queue {
                         p.confirmation = Some(if own { Confirmation::ClearOwnQueue } else { Confirmation::ClearQueue });
                     } else if own {

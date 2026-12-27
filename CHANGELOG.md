@@ -12,6 +12,7 @@ All notable changes to Juniper Music are listed here. The format follows
 Steadier playback and a lighter large library.
 
 ### Changed
+- Your own queue is a block of its own at the top of the queue instead of a separate tab, and the «Up Next» tab is now «Queue».
 - Sorting and showing a long list of songs no longer makes a second copy of every song.
 - Style rules no longer in use are freed, so memory does not keep growing from them.
 
