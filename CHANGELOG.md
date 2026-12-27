@@ -11,6 +11,9 @@ All notable changes to Juniper Music are listed here. The format follows
 
 Steadier playback and a lighter large library.
 
+### Added
+- What you listen to is sent to Apple Music, for Replay, Recently Played and recommendations. It can be turned off in the general settings.
+
 ### Changed
 - Your own queue is a block of its own at the top of the queue instead of a separate tab, and the «Up Next» tab is now «Queue».
 - Sorting and showing a long list of songs no longer makes a second copy of every song.

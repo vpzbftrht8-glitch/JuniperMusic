@@ -75,7 +75,11 @@ pub enum Event {
     PlaylistSaved(u64, Result<Option<Box<catalog::Collection>>, ApiError>),
 }
 
+type ActivityFlushResult = (Vec<catalog::PlayActivityRecord>, Result<(), ApiError>);
+
 pub enum Command {
+    /// Reports what was listened to to Apple Music.
+    PlayActivity(Vec<catalog::PlayActivityRecord>),
     Connect(CorePaths, f32, bool),
     RetryCatalog,
     Prewarm(bool),
@@ -273,6 +277,8 @@ struct Actor {
     stores: Option<JoinHandle<()>>,
     favorites: Vec<JoinHandle<()>>,
     favorite_index: Option<JoinHandle<()>>,
+    play_activity_queue: catalog::PlayActivityQueue,
+    play_activity_flush: Option<JoinHandle<ActivityFlushResult>>,
     library_adds: Vec<JoinHandle<()>>,
     library_index: Option<JoinHandle<()>>,
     lyrics: Option<JoinHandle<()>>,
@@ -334,6 +340,8 @@ impl Actor {
             stores: None,
             favorites: Vec::new(),
             favorite_index: None,
+            play_activity_queue: catalog::PlayActivityQueue::default(),
+            play_activity_flush: None,
             library_adds: Vec::new(),
             library_index: None,
             lyrics: None,
@@ -362,6 +370,17 @@ impl Actor {
                 Some(result) = async { Some(self.opening_catalog.as_mut()?.await) } => {
                     self.opening_catalog = None;
                     self.catalog_opened(result.unwrap_or(Err(ApiError::Unavailable)));
+                }
+                Some(flushed) = async { Some(self.play_activity_flush.as_mut()?.await) } => {
+                    self.play_activity_flush = None;
+                    if let Ok((batch, result)) = flushed {
+                        if matches!(result, Err(ApiError::Network | ApiError::Unavailable | ApiError::RateLimited)) {
+                            // They go out with the next ones.
+                            self.play_activity_queue.requeue_front(batch);
+                        } else if result.is_ok() {
+                            self.flush_play_activity();
+                        }
+                    }
                 }
                 Some(play) = ready.recv() => self.queue_play(play),
                 _ = tokio::time::sleep_until(self.next_start),
@@ -440,6 +459,7 @@ impl Actor {
             | Command::FavoriteIds(_)
             | Command::Favorite(..)
             | Command::LibraryIds
+            | Command::PlayActivity(_)
             | Command::Library(..) => self.catalog_command(command),
         }
     }
@@ -954,6 +974,10 @@ impl Actor {
                     events.send(Event::Favorite(key, favorite, result));
                 }));
             }
+            Command::PlayActivity(records) => {
+                self.play_activity_queue.push(records);
+                self.flush_play_activity();
+            }
             Command::LibraryIds => {
                 abort(&mut self.library_index);
                 if let Some(catalog) = self.catalog.clone() {
@@ -1087,12 +1111,27 @@ impl Actor {
         }));
     }
 
+    fn flush_play_activity(&mut self) {
+        if self.play_activity_flush.is_some() || self.play_activity_queue.is_empty() {
+            return;
+        }
+        let Some(catalog) = self.catalog.clone() else {
+            return;
+        };
+        let batch = self.play_activity_queue.take_batch(8);
+        self.play_activity_flush = Some(tokio::spawn(async move {
+            let result = catalog.submit_play_activity(&batch).await;
+            (batch, result)
+        }));
+    }
+
     fn catalog_opened(&mut self, result: Result<Catalog, ApiError>) {
         let (store, catalog_error) = match result {
             Ok(catalog) => {
                 let store = catalog.store.clone();
                 let catalog = Arc::new(catalog);
                 self.catalog = Some(catalog.clone());
+                self.flush_play_activity();
                 abort(&mut self.library_prefetch);
                 self.library_prefetch = Some(tokio::spawn(async move {
                     for query in [
@@ -1491,6 +1530,8 @@ impl Actor {
 
     async fn disconnect(&mut self) {
         abort(&mut self.favorite_index);
+        abort(&mut self.play_activity_flush);
+        self.play_activity_queue.clear();
         abort(&mut self.library_index);
         {
             abort(&mut self.wave);

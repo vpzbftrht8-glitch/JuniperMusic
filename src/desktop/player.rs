@@ -283,6 +283,10 @@ pub(super) struct Player {
     pub(super) library_tab: LibraryTab,
     pub(super) library_artists: Option<Arc<Page>>,
     /// Every Apple Music favorite as last reported by Apple Music.
+    /// The part of the current song being listened to, for Apple Music's history.
+    play_activity: crate::catalog::PlayActivityTracker,
+    /// The album or playlist that was last started, and its songs.
+    play_source: Option<(String, std::collections::HashSet<String>)>,
     favorite_index: Option<HashSet<FavoriteKey>>,
     /// Optimistic and recently confirmed changes, newer than `favorite_index`.
     favorite_overrides: HashMap<FavoriteKey, (bool, Instant)>,
@@ -395,6 +399,8 @@ impl Player {
             stores_error: None,
             library_tab: LibraryTab::Songs,
             library_artists: None,
+            play_activity: Default::default(),
+            play_source: None,
             favorite_index: None,
             favorite_overrides: HashMap::new(),
             favorite_pending: HashSet::new(),
@@ -697,6 +703,7 @@ impl Player {
                 }
                 self.state = state;
                 self.synced = Instant::now();
+                self.follow_play();
                 if self.state.status != Playback::Buffering
                     && let Some((track, position)) = self.pending_seek.take()
                     && generation == track
@@ -710,6 +717,7 @@ impl Player {
             }
             Event::PlayFailed(generation, message) if generation == self.generation => {
                 self.pending_seek = None;
+                self.report_left(crate::catalog::PlayEndReason::Stopped);
                 self.state.status = Playback::Error;
                 self.notice(message);
             }
@@ -1207,6 +1215,8 @@ impl Player {
         self.refresh_artist_data();
         self.library_artists = None;
         self.pending_collection = None;
+        self.play_activity.clear();
+        self.play_source = None;
         self.favorite_index = None;
         self.favorite_overrides.clear();
         self.favorite_pending.clear();
@@ -1266,8 +1276,12 @@ impl Player {
         }
         match action {
             CollectionAction::Playlist => self.choose_playlist(tracks),
-            CollectionAction::Play => self.play_collection(tracks, false),
-            CollectionAction::Shuffle => self.play_collection(tracks, true),
+            CollectionAction::Play | CollectionAction::Shuffle => {
+                let source = page.collection.as_ref().map(|item| item.id.clone());
+                let songs = tracks.clone();
+                self.play_collection(tracks, matches!(action, CollectionAction::Shuffle));
+                self.note_source(source, &songs);
+            }
             CollectionAction::Next | CollectionAction::Append => {
                 self.settings.queue.add(tracks, matches!(action, CollectionAction::Next));
                 self.changed();
@@ -1304,6 +1318,7 @@ impl Player {
         // A song started while the last one fades out, by its end, a skip or the Listen
         // Together host, fades in.
         let fade_in = self.fade_out.take().is_some();
+        self.report_left(crate::catalog::PlayEndReason::TrackSkipped);
         self.radio = None;
         // Any song but the station's own ends a song station.
         if !self.settings.queue.playing_own() && self.station_flow.as_ref().is_some_and(|flow| !flow.plays(&track.id)) {
@@ -1364,6 +1379,7 @@ impl Player {
         self.seek = None;
         self.skip_from = None;
         self.last_auto_seek = None;
+        self.report_left(crate::catalog::PlayEndReason::Stopped);
         // An Ended event already on its way must not advance the queue after Stop.
         self.end_gate.consume(self.generation, Playback::Ended);
         self.send(Command::Stop(self.generation));
@@ -1772,12 +1788,23 @@ impl Player {
         self.replace_library_queue(tracks);
     }
 
+    fn note_source(&mut self, id: Option<String>, tracks: &[Track]) {
+        self.play_source = id.map(|id| (id, tracks.iter().map(|track| track.id.clone()).collect()));
+    }
+
+    /// The album or playlist whose page is open.
+    fn open_source(&self) -> Option<String> {
+        self.collection.as_ref().filter(|_| self.view == View::Collection).map(|item| item.id.clone())
+    }
+
     pub(super) fn replace_library_queue(&mut self, tracks: Vec<Track>) {
+        self.note_source(self.open_source(), &tracks);
         self.settings.queue.replace(tracks);
         self.next(false);
     }
 
     pub(super) fn replace_queue(&mut self, mut tracks: Vec<Track>, shuffle: bool) {
+        self.note_source(self.open_source(), &tracks);
         self.settings.shuffle = shuffle;
         if shuffle {
             use rand::seq::SliceRandom;
@@ -2036,6 +2063,49 @@ impl Player {
         }
     }
 
+    /// Notes what the core says is heard, for Apple Music's listening history.
+    fn follow_play(&mut self) {
+        if self.radio.is_some() {
+            return;
+        }
+        let records = match self.state.status {
+            Playback::Playing => {
+                let Some(track) = self.settings.queue.current.clone() else { return };
+                let context = crate::catalog::PlayActivityContext {
+                    storefront: match &self.connection {
+                        Connection::Ready { store: Some(store), .. } => store.clone(),
+                        _ => self.settings.region.clone(),
+                    },
+                    mode: crate::catalog::PlayModeSnapshot {
+                        repeat: self.settings.repeat,
+                        shuffle: self.settings.shuffle,
+                        autoplay: self.settings.extensions.wave_mode != WaveMode::Off,
+                    },
+                    container_id: self.play_source.as_ref()
+                        .filter(|(_, songs)| songs.contains(&track.id))
+                        .map(|(id, _)| id.clone()),
+                };
+                self.play_activity.on_playing(&track, self.state.position, self.duration(), &context, now_ms())
+            }
+            Playback::Paused => self.play_activity.on_paused(self.state.position, now_ms()),
+            Playback::Ended => self.play_activity.on_ended(now_ms()),
+            _ => return,
+        };
+        self.report_plays(records);
+    }
+
+    /// The song being heard is left before its end.
+    pub(super) fn report_left(&mut self, reason: crate::catalog::PlayEndReason) {
+        let records = self.play_activity.on_skipped(reason, self.position(), now_ms());
+        self.report_plays(records);
+    }
+
+    fn report_plays(&self, records: Vec<crate::catalog::PlayActivityRecord>) {
+        if self.settings.apple_play_activity && self.has_catalog() && !records.is_empty() {
+            self.send(Command::PlayActivity(records));
+        }
+    }
+
     pub(super) fn update_presence(&self) {
         let Some(engine) = &self.engine else { return };
         // Between two songs the last one stays up, at its end, rather than the status
@@ -2081,6 +2151,8 @@ impl Player {
         }
         self.cancel_fade();
         self.last_auto_seek = None;
+        let records = self.play_activity.on_seek(self.position(), position, now_ms());
+        self.report_plays(records);
         self.state.position = position;
         self.synced = Instant::now();
         if self.recovery.interrupted {
@@ -2185,6 +2257,10 @@ impl Player {
         }
         self.changed();
     }
+}
+
+fn now_ms() -> i64 {
+    (time::OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000) as i64
 }
 
 #[cfg(test)]

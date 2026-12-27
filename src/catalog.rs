@@ -8,6 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod activity;
 mod api;
 mod artwork;
 mod favorites;
@@ -20,6 +21,10 @@ mod search;
 mod snapshot;
 mod stations;
 
+pub use activity::{
+    PlayActivityContext, PlayActivityQueue, PlayActivityRecord, PlayActivityTracker, PlayEndReason,
+    PlayModeSnapshot,
+};
 pub use api::{http_client, limited_body};
 pub(crate) use api::public_music_url;
 pub use artwork::{artwork_identity, artwork_url, private_artwork};
