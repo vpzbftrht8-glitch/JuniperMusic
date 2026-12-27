@@ -3,9 +3,49 @@
 use super::*;
 use crate::desktop::playlists::drag;
 
+// A row and its menu keep the immutable page, not a second copy of its songs.
+#[derive(Clone, PartialEq)]
+pub(super) enum TrackSource {
+    Group(VisiblePage, usize),
+    Owned(Arc<Vec<Track>>),
+}
+
+impl From<Vec<Track>> for TrackSource {
+    fn from(tracks: Vec<Track>) -> Self {
+        Self::Owned(Arc::new(tracks))
+    }
+}
+
+impl std::ops::Deref for TrackSource {
+    type Target = [Track];
+
+    fn deref(&self) -> &[Track] {
+        match self {
+            Self::Group(page, index) => &page.0.groups[*index].tracks,
+            Self::Owned(tracks) => tracks,
+        }
+    }
+}
+
+#[derive(Clone, PartialEq)]
+pub(in crate::desktop) struct LibraryOrder {
+    tracks: TrackSource,
+    indices: Arc<Vec<usize>>,
+}
+
+impl LibraryOrder {
+    pub(in crate::desktop) fn len(&self) -> usize {
+        self.indices.len()
+    }
+
+    pub(in crate::desktop) fn iter(&self) -> impl Iterator<Item = &Track> + Clone {
+        self.indices.iter().map(|&i| &self.tracks[i])
+    }
+}
+
 #[component]
 pub(super) fn Tracks(
-    tracks: Vec<Track>,
+    #[props(into)] tracks: TrackSource,
     #[props(default)] queue: bool,
     #[props(default)] table: bool,
     #[props(default)] playlist: bool,
@@ -39,9 +79,10 @@ pub(super) fn Tracks(
     let dates_available = tracks.iter().any(|track| track.date_added.is_some());
     let total = tracks.len();
     let count = limit().min(total);
-    let mut order = tracks.iter().enumerate().collect::<Vec<_>>();
+    let mut order = (0..total).collect::<Vec<_>>();
     if table && let Some((column, reversed)) = sorting {
-        order.sort_by(|(_, left), (_, right)| {
+        order.sort_by(|&a, &b| {
+            let (left, right) = (&tracks[a], &tracks[b]);
             let order = match column {
                 1 => left.duration.cmp(&right.duration),
                 2 => left.artist.cmp(&right.artist),
@@ -60,14 +101,12 @@ pub(super) fn Tracks(
             if reversed { order.reverse() } else { order }
         });
     }
-    let library_order = (table || playlist).then(|| {
-        Arc::new(
-            order
-                .iter()
-                .map(|(_, track)| (*track).clone())
-                .collect::<Vec<_>>(),
-        )
+    let order_indices = Arc::new(order);
+    let library_order = (table || playlist).then(|| LibraryOrder {
+        tracks: tracks.clone(),
+        indices: order_indices.clone(),
     });
+    let order = order_indices.iter().map(|&i| (i, &tracks[i]));
     rsx! {
         div { class: "track-list", class: if table { "song-table" }, class: if album { "album-tracks" }, class: if playlist { "playlist-tracks" },
             if playlist {
@@ -105,7 +144,7 @@ pub(super) fn Tracks(
                     }
                 }
             }
-            for (position, (index, track)) in order.into_iter().take(count).enumerate() {
+            for (position, (index, track)) in order.take(count).enumerate() {
                 TrackRow { key: "{index}-{track.id}", index: positions.as_ref().and_then(|places| places.get(index).copied()).unwrap_or(index),
                     position, track: track.clone(), queue, table, album,
                     show_credit: album_artist.as_ref().is_some_and(|artist| {
@@ -146,7 +185,7 @@ pub(super) fn TrackRow(
     table: bool,
     album: bool,
     show_credit: bool,
-    library_order: Option<Arc<Vec<Track>>>,
+    library_order: Option<LibraryOrder>,
 ) -> Element {
     let ui = use_context::<Ui>();
     let menu = super::super::controls::use_menu_scope();
@@ -210,7 +249,7 @@ pub(super) fn TrackRow(
             }
             button { class: "track-name", disabled: !enabled, onclick: move |_| ui.transport(|p| {
                 if queue { p.track_action(&play, TrackAction::Jump(index)); }
-                else if let Some(order) = &library_order { p.play_library_from(order, position); }
+                else if let Some(order) = &library_order { p.play_library_from(order.iter(), position); }
                 else { p.track_action(&play, TrackAction::Play); }
             }),
                 if !table && !album { Cover { art: track.art.clone(), pixels: 96 } }

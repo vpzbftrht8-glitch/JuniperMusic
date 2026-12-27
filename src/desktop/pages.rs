@@ -36,6 +36,7 @@ pub(super) use collection::ZoomedCover;
 pub(super) use queue::ListeningPanel;
 pub(super) use stage::LyricsStage;
 use self::{artist::*, cards::*, collection::*, queue::*, stage::*, tracks::*};
+pub(super) use tracks::LibraryOrder;
 
 
 #[component]
@@ -312,10 +313,12 @@ fn PageBody(page: VisiblePage, view: View, tab: LibraryTab) -> Element {
                         (view != View::Browse || !picks.iter().any(|pick| pick.id == item.id && pick.kind == item.kind))
                             && (view != View::Library || !player.removed_from_library(FavoriteKey::collection(item)))
                     }).collect::<Vec<_>>();
-                    let group_tracks = if view == View::Library {
-                        group.tracks.iter().filter(|track| !player.removed_from_library(FavoriteKey::song(track))).cloned().collect::<Vec<_>>()
+                    let group_tracks = if view == View::Library && player.has_library_removals() {
+                        TrackSource::from(group.tracks.iter()
+                            .filter(|track| !player.removed_from_library(FavoriteKey::song(track)))
+                            .cloned().collect::<Vec<_>>())
                     } else {
-                        group.tracks.clone()
+                        TrackSource::Group(VisiblePage(page.clone()), index)
                     };
                     let artist_section = artist.and_then(|_| [
                         ArtistSection::TopSongs, ArtistSection::Albums, ArtistSection::Singles,

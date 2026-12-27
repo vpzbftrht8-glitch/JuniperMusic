@@ -338,7 +338,7 @@ fn OwnLyricsMenu(id: String, once: bool) -> Element {
         let owner = own_window_handle();
         // The menu is gone by the time the file is chosen: the task must outlive it.
         dioxus::core::spawn_forever(async move {
-            let chosen = tokio::task::spawn_blocking(move || super::super::pick_file::ttml(owner)).await;
+            let chosen = super::super::pick_file::modal(move || super::super::pick_file::ttml(owner)).await;
             if let Ok(Some(path)) = chosen {
                 ui.update(|p| p.import_lyrics(id, &path, keep));
             }

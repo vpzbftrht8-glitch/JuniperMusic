@@ -2,6 +2,7 @@
 
 use super::{Ui, player::{Player, View}, shell::Headless};
 use crate::{
+    catalog::ArtistSection,
     i18n::{self, Language, LanguageChoice},
     model::Settings,
 };
@@ -91,4 +92,18 @@ fn a_saved_english_choice_opens_in_english() {
     let _runtime = runtime.enter();
     assert!(has(&sidebar(&doc), &["Home", "Browse", "Settings"]), "{:?}", sidebar(&doc));
     i18n::set(Language::Russian);
+}
+
+#[test]
+fn artist_section_headings_are_translated() {
+    let (mut doc, ui, runtime) = open(LanguageChoice::English);
+    let _runtime = runtime.enter();
+    for section in [
+        ArtistSection::TopSongs, ArtistSection::Albums, ArtistSection::Singles,
+        ArtistSection::AppearsOn, ArtistSection::SimilarArtists,
+    ] {
+        doc.update(|| ui.update(|player| player.navigate(View::ArtistSection(section))));
+        let title = doc.text(".content h1, main h1").unwrap_or_default();
+        assert!(!title.is_empty() && !title.chars().any(|c| matches!(c, 'А'..='я')), "{title}");
+    }
 }

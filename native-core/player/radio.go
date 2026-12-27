@@ -45,6 +45,10 @@ func (p *Player) PlayRadio(ctx context.Context, id string) error {
 	p.playRequest++
 	request := p.playRequest
 	p.op.Unlock()
+	return p.startRadio(ctx, id, request, false)
+}
+
+func (p *Player) startRadio(ctx context.Context, id string, request uint64, paused bool) error {
 	prepared, err := p.prepareRadio(ctx, id)
 	if err != nil {
 		return err
@@ -73,6 +77,9 @@ func (p *Player) PlayRadio(ctx context.Context, id string) error {
 	}
 	p.job = j
 	p.state = State{Status: "buffering", TrackID: id, Live: true, Volume: p.state.Volume}
+	if paused {
+		p.state.Status = "paused"
+	}
 	p.mu.Unlock()
 	go func() {
 		defer close(j.done)

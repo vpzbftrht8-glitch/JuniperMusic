@@ -1002,7 +1002,7 @@ pub(super) fn SecretInput(
         prompting.set(true);
         failed.set(false);
         spawn(async move {
-            match tokio::task::spawn_blocking(move || crate::credentials::prompt(service)).await {
+            match super::pick_file::modal(move || crate::credentials::prompt(service)).await {
                 Ok(Ok(Some(secret))) if !secret.trim().is_empty() => save.call(secret),
                 Ok(Ok(_)) => {}
                 _ => failed.set(true),
@@ -1387,7 +1387,7 @@ fn NativeAppleCredentials() -> Element {
         prompting.set(true);
         failed.set(false);
         spawn(async move {
-            match tokio::task::spawn_blocking(crate::credentials::prompt_apple_password).await {
+            match super::pick_file::modal(crate::credentials::prompt_apple_password).await {
                 Ok(Ok(Some(password))) if !password.is_empty() => {
                     ui.update(|player| {
                         if player.login.stage == Some(AuthStage::Credentials) {

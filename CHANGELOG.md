@@ -7,6 +7,26 @@ All notable changes to Juniper Music are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.2.7] - 2026-12-28
+
+Steadier playback and a lighter large library.
+
+### Changed
+- Sorting and showing a long list of songs no longer makes a second copy of every song.
+- Style rules no longer in use are freed, so memory does not keep growing from them.
+
+### Fixed
+- Pause, seek and stop pressed quickly one after another are carried out in order, and a seek can no longer restart a stopped song.
+- A song resumed before its audio has arrived shows as loading instead of playing.
+- A core that sends too much or a broken reply, or is sent too many requests at once, can no longer grow memory without limit.
+- Two copies of a song next to each other in the queue each keep their place for Previous and Repeat all.
+- Importing the same queue file twice no longer doubles the history.
+- A failed save of the settings and queue is tried again when the app closes.
+- A file or password window left open no longer keeps the app running after it is closed.
+- Lyrics with an extreme number of timestamps are refused instead of using up memory.
+- More kinds of keys and passwords are hidden in the log.
+- The headings of an artist's section pages are translated.
+
 ## [0.2.6] - 2026-12-27
 
 ### Added
