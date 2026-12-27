@@ -144,9 +144,37 @@ pub struct Queue {
     history: Vec<Track>,
     played: Vec<Track>,
     play_counts: Option<HashMap<String, HashMap<String, u32>>>,
+    /// Ids of the songs the listener put into the queue by hand, one per copy.
+    added: Vec<String>,
 }
 
 impl Queue {
+    /// Puts a song the listener chose into the queue: first, or last.
+    pub fn add(&mut self, track: Track, first: bool) {
+        self.added.push(track.id.clone());
+        let index = if first { 0 } else { self.upcoming.len() };
+        self.upcoming.insert(index, track);
+    }
+
+    /// Forgets one hand-added copy of a song that has started or been taken out.
+    pub fn forget_added(&mut self, id: &str) {
+        if let Some(index) = self.added.iter().position(|added| added == id) {
+            self.added.remove(index);
+        }
+    }
+
+    /// Whether a song added by hand is still waiting: what an album or a playlist left
+    /// in the queue can be had again, this cannot.
+    pub fn has_added(&self) -> bool {
+        self.upcoming.iter().any(|track| self.added.contains(&track.id))
+    }
+
+    /// Replaces everything that was to come.
+    pub fn replace(&mut self, upcoming: Vec<Track>) {
+        self.upcoming = upcoming;
+        self.added.clear();
+    }
+
     fn remember(&mut self, track: Track) {
         self.history.push(track);
         if self.history.len() > HISTORY_LIMIT {
@@ -156,6 +184,7 @@ impl Queue {
 
     pub fn start(&mut self, mut track: Track) -> Track {
         track.room_hint = false;
+        self.forget_added(&track.id);
         if let Some(last) = self.current.replace(track.clone())
             && !last.same_song(&track)
         {
@@ -1248,6 +1277,24 @@ impl Settings {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_songs_added_by_hand_are_worth_asking_about() {
+        let song = |id: &str| Track { id: id.into(), ..Default::default() };
+        let mut queue = Queue::default();
+        queue.replace(vec![song("1"), song("2")]);
+        assert!(!queue.has_added(), "an album's own songs");
+        queue.add(song("9"), true);
+        queue.add(song("2"), false);
+        assert!(queue.has_added());
+        queue.jump(0);
+        queue.upcoming.pop();
+        queue.forget_added("2");
+        assert!(!queue.has_added(), "one was played, the other taken out");
+        queue.add(song("9"), false);
+        queue.replace(vec![song("9")]);
+        assert!(!queue.has_added());
+    }
+
     #[test]
     fn a_queue_export_reads_back_and_importing_twice_changes_nothing_more() {
         let song = |id: &str| Track { id: id.to_owned(), store: "us".to_owned(), title: id.to_owned(), duration: 1, ..Track::default() };

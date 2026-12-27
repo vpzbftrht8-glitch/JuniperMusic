@@ -1473,12 +1473,12 @@ impl Player {
             TrackAction::Play => self.play(track.clone()),
             TrackAction::Playlist => self.choose_playlist(vec![track.clone()]),
             TrackAction::Next => {
-                self.settings.queue.upcoming.insert(0, track.clone());
+                self.settings.queue.add(track.clone(), true);
                 self.changed();
                 self.notice(t("Трек будет следующим в очереди."));
             }
             TrackAction::Queue => {
-                self.settings.queue.upcoming.push(track.clone());
+                self.settings.queue.add(track.clone(), false);
                 self.changed();
                 self.notice(t("Трек добавлен в очередь."));
             }
@@ -1495,7 +1495,8 @@ impl Player {
             }
             TrackAction::Remove(index) => {
                 if index < self.settings.queue.upcoming.len() {
-                    self.settings.queue.upcoming.remove(index);
+                    let removed = self.settings.queue.upcoming.remove(index);
+                    self.settings.queue.forget_added(&removed.id);
                     self.changed();
                 }
             }
@@ -1707,7 +1708,7 @@ impl Player {
         if !self.playable() || tracks.is_empty() {
             return;
         }
-        if self.settings.confirm_queue && !self.settings.queue.upcoming.is_empty() {
+        if self.settings.confirm_queue && self.settings.queue.has_added() {
             self.confirmation = Some(Confirmation::ReplaceQueue { tracks, shuffle });
         } else {
             self.replace_queue(tracks, shuffle);
@@ -1734,7 +1735,7 @@ impl Player {
             tracks.shuffle(&mut rand::rng());
         }
         tracks.insert(0, current.clone());
-        if self.settings.confirm_queue && !self.settings.queue.upcoming.is_empty() {
+        if self.settings.confirm_queue && self.settings.queue.has_added() {
             self.confirmation = Some(Confirmation::ReplaceLibraryQueue { tracks });
         } else {
             self.replace_library_queue(tracks);
@@ -1742,12 +1743,12 @@ impl Player {
     }
 
     pub(super) fn replace_library_queue(&mut self, tracks: Vec<Track>) {
-        self.settings.queue.upcoming = tracks;
+        self.settings.queue.replace(tracks);
         self.next(false);
     }
 
     pub(super) fn replace_queue(&mut self, tracks: Vec<Track>, shuffle: bool) {
-        self.settings.queue.upcoming = tracks;
+        self.settings.queue.replace(tracks);
         self.settings.shuffle = shuffle;
         if shuffle {
             self.settings.queue.shuffle();
