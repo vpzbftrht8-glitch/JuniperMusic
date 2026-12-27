@@ -10,6 +10,7 @@ All notable changes to Juniper Music are listed here. The format follows
 ## [0.2.6] - 2026-12-27
 
 ### Added
+- Home asks for the same shelves as the Home page at music.apple.com, with its mixes and stations made for you.
 - Your own queue, on its own tab of the queue: «Add to queue» puts a song at its end, «Play next» at its start. It plays before the rest of what is up next and stays when you play another album or playlist.
 - Q on a song's right-click menu adds it to your queue.
 - The favourite star and the volume beside the title over the full-screen lyrics.

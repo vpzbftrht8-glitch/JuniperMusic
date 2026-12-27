@@ -2,6 +2,14 @@
 
 use super::*;
 
+/// What music.apple.com asks for when it shows its Home page.
+const LISTEN_NOW: [(&str, &str); 4] = [
+    ("name", "listen-now"),
+    ("platform", "web"),
+    ("with", "library"),
+    ("types", "albums,artists,library-albums,library-playlists,playlists,songs,stations"),
+];
+
 impl Catalog {
     pub async fn page(self: &Arc<Self>, query: ViewQuery) -> Result<Arc<Page>, ApiError> {
         let mut collection = None;
@@ -184,44 +192,61 @@ impl Catalog {
     }
 
     pub(super) async fn recommendations(&self) -> Result<Vec<Group>, ApiError> {
+        // The shelves of the Home page at music.apple.com: the mixes, moods and stations made
+        // for the listener. It is the web player's own request, so anything wrong with it
+        // falls back to the documented recommendations.
+        match self.shelves(&LISTEN_NOW).await {
+            Ok(groups) if !groups.is_empty() => Ok(groups),
+            _ => self.shelves(&[]).await,
+        }
+    }
+
+    async fn shelves(&self, extra: &[(&str, &str)]) -> Result<Vec<Group>, ApiError> {
         let path = ["me", "recommendations"];
         let mut amp = endpoint(&path)?;
         amp.set_host(Some(MEDIA_CATALOG_HOST))
             .map_err(|_| ApiError::Invalid)?;
+        let mut parameters = vec![("include", "contents"), ("extend[playlists]", "editorialVideo")];
+        parameters.extend_from_slice(extra);
         let groups_with_video = async {
-            let page = decode(
-                self.request(
-                    Method::GET,
-                    amp,
-                    &[
-                        ("include", "contents"),
-                        ("extend[playlists]", "editorialVideo"),
-                    ],
-                )
-                .await?,
-            )
-            .await?;
+            let page = decode(self.request(Method::GET, amp, &parameters).await?).await?;
             self.collect_pages(page, Some(MEDIA_CATALOG_HOST)).await
         }
         .await;
         let recommendations = match groups_with_video {
             Ok(groups) => groups,
+            Err(error) if !extra.is_empty() => return Err(error),
             Err(_) => self.paged(&path, &[("include", "contents")]).await?,
         };
         let mut groups = Vec::new();
+        // What the app cannot show yet, by type, for the diagnostic report.
+        let mut left_out = std::collections::BTreeMap::<String, usize>::new();
         for mut response in recommendations {
             let contents = match response.relationships.remove("contents") {
                 Some(contents) if !contents.data.is_empty() => contents,
-                _ => {
-                    self.get(&["me", "recommendations", &response.id, "contents"], &[])
-                        .await?
-                }
+                // One shelf that cannot be read does not take the others with it.
+                _ => match self.get::<Envelope>(&["me", "recommendations", &response.id, "contents"], &[]).await {
+                    Ok(contents) => contents,
+                    Err(_) => continue,
+                },
             };
+            for item in &contents.data {
+                if item.track(&self.store).is_none() && item.collection(&self.store).is_none() {
+                    *left_out.entry(item.kind.clone()).or_default() += 1;
+                }
+            }
             let name = response
                 .attributes
                 .title
                 .map_or_else(|| n_("Рекомендации Apple Music").into(), |title| title.string);
-            groups.push(Group::resources(name, contents.data, &self.store));
+            let group = Group::resources(name, contents.data, &self.store);
+            if !group.tracks.is_empty() || !group.collections.is_empty() {
+                groups.push(group);
+            }
+        }
+        if !left_out.is_empty() {
+            let listed: Vec<_> = left_out.iter().map(|(kind, count)| format!("{kind}: {count}")).collect();
+            crate::journal::info("home", format!("items left off the shelves, by type: {}", listed.join(", ")));
         }
         Ok(groups)
     }
