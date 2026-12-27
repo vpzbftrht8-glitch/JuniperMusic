@@ -50,6 +50,8 @@ pub enum Event {
     /// Beautiful Release Date data of a song id; `None` when the lookup timed out.
     ReleaseInfo(String, Option<crate::desktop::release_date::ReleaseInfo>),
     MainArtist(String, Option<String>),
+    /// The animated cover of a song's album, by song id.
+    CoverMotion(String, Option<String>),
     Storefronts(Result<Vec<Storefront>, ApiError>),
     Playback(u64, State),
     PlayFailed(u64, &'static str),
@@ -95,6 +97,8 @@ pub enum Command {
     /// Original release date, release type and label of a song, answered with `Event::ReleaseInfo`.
     ReleaseInfo(Track),
     MainArtist(Track),
+    /// The animated cover of the song's album, answered with `Event::CoverMotion`.
+    CoverMotion(Track),
     Storefronts,
     Play {
         generation: u64,
@@ -432,6 +436,7 @@ impl Actor {
             | Command::ArtistData(..)
             | Command::ReleaseInfo(_)
             | Command::MainArtist(_)
+            | Command::CoverMotion(_)
             | Command::FavoriteIds(_)
             | Command::Favorite(..)
             | Command::LibraryIds
@@ -901,6 +906,28 @@ impl Actor {
                         None => None,
                     };
                     events.send(Event::MainArtist(track.id, name));
+                });
+            }
+            Command::CoverMotion(track) => {
+                let catalog = self.catalog.clone();
+                let events = self.events.clone();
+                tokio::spawn(async move {
+                    let album = ViewQuery::Collection(Box::new(catalog::Collection {
+                        id: track.id.clone(),
+                        kind: "album-of-song".into(),
+                        name: track.album,
+                        store: track.store,
+                        ..Default::default()
+                    }));
+                    let motion = match catalog {
+                        Some(catalog) => tokio::time::timeout(Duration::from_secs(20), catalog.page(album))
+                            .await
+                            .ok()
+                            .and_then(Result::ok)
+                            .and_then(|page| page.collection.as_ref()?.motion_square.clone()),
+                        None => None,
+                    };
+                    events.send(Event::CoverMotion(track.id, motion));
                 });
             }
             Command::FavoriteIds(playlist) => {

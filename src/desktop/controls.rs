@@ -1573,6 +1573,10 @@ pub(super) fn TrackMenu(
     let ui = use_context::<Ui>();
     let _ = ui.structure.read();
     let player = ui.player.peek();
+    // While this menu is open, Q adds its song to the listener's queue.
+    let holder = use_hook(next_control_id);
+    hold_menu_track(holder, Some(track.clone()));
+    use_drop(move || hold_menu_track(holder, None));
     let playable = track.playable();
     let catalog = player.has_catalog();
     let available = playable && player.playable();
@@ -1631,6 +1635,7 @@ pub(super) fn TrackMenu(
                                 }
                             },
                             "{label}"
+                            if matches!(action, TrackAction::Queue) { span { class: "menu-key", "Q" } }
                         }
                         if matches!(action, TrackAction::Playlist) && let Some(index) = playlist_index {
                             button { class: "playlist-remove", disabled: player.playlists.moving(), onclick: move |_| ui.update(|p| p.remove_playlist_song(index)),
@@ -1650,6 +1655,26 @@ pub(super) fn TrackMenu(
         }
         super::plugins::ui::TrackMenuItems { track: track.clone() }
     }
+}
+
+thread_local! {
+    /// The song of the open track menu, and which menu holds it.
+    static MENU_TRACK: std::cell::RefCell<Option<(u64, crate::model::Track)>> = const { std::cell::RefCell::new(None) };
+}
+
+fn hold_menu_track(holder: u64, track: Option<crate::model::Track>) {
+    MENU_TRACK.with_borrow_mut(|held| {
+        match track {
+            Some(track) => *held = Some((holder, track)),
+            None if held.as_ref().is_some_and(|(owner, _)| *owner == holder) => *held = None,
+            None => return,
+        }
+        shell::track_menu(held.is_some());
+    });
+}
+
+fn menu_track() -> Option<crate::model::Track> {
+    MENU_TRACK.with_borrow(|held| held.as_ref().map(|(_, track)| track.clone()))
 }
 
 fn toggle_mini(ui: Ui, window: &shell::Window) {
@@ -1678,6 +1703,15 @@ pub(super) fn native_shortcut(ui: Ui, key: Key, modifiers: Modifiers) {
 fn run_shortcut(ui: Ui, key: Key, modifiers: Modifiers) -> bool {
     if let Some(action) = ui.player.peek().hotkey_capture {
         capture_hotkey(ui, action, &key, modifiers);
+        return true;
+    }
+    if modifiers.is_empty()
+        && matches!(&key, Key::Character(key) if key == "q")
+        && ui.menu.peek().is_some()
+        && let Some(track) = menu_track().filter(crate::model::Track::playable)
+    {
+        close_menu(ui);
+        ui.update(|p| p.track_action(&track, TrackAction::Queue));
         return true;
     }
     if key == Key::Escape && ui.menu.peek().is_some() {

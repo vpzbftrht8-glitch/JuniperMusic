@@ -200,9 +200,10 @@ type prefetchedSegment struct {
 	err   error
 }
 
-// readAhead is how many encrypted segments may wait for the decoder: minutes of audio, so that
-// a slow or dropped connection is not heard. Cancellation stops an in-flight fetch.
-const readAhead = 16
+// readAhead is how many encrypted segments may wait for the decoder: in practice the whole
+// song, which is downloaded as soon as it starts, so that a connection that turns slow or
+// drops later is not heard. Cancellation stops an in-flight fetch.
+const readAhead = 64
 
 func prefetch(ctx context.Context, segments []mediaRange) (<-chan prefetchedSegment, <-chan struct{}) {
 	ready := make(chan prefetchedSegment, readAhead)

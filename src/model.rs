@@ -35,6 +35,9 @@ pub struct Track {
     /// A Listen Together suggestion, not a user-queued copy of the same song.
     #[serde(skip)]
     pub room_hint: bool,
+    /// Waiting in the listener's own queue, which plays before the rest of what is up next.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub queued: bool,
 }
 
 impl Track {
@@ -144,35 +147,49 @@ pub struct Queue {
     history: Vec<Track>,
     played: Vec<Track>,
     play_counts: Option<HashMap<String, HashMap<String, u32>>>,
-    /// Ids of the songs the listener put into the queue by hand, one per copy.
-    added: Vec<String>,
+    /// Whether the current song came out of the listener's own queue.
+    playing_own: bool,
 }
 
 impl Queue {
-    /// Puts a song the listener chose into the queue: first, or last.
-    pub fn add(&mut self, track: Track, first: bool) {
-        self.added.push(track.id.clone());
-        let index = if first { 0 } else { self.upcoming.len() };
-        self.upcoming.insert(index, track);
+    /// The listener's own queue, with each song's place in `upcoming`.
+    pub fn own(&self) -> impl Iterator<Item = (usize, &Track)> {
+        self.upcoming.iter().enumerate().filter(|(_, track)| track.queued)
     }
 
-    /// Forgets one hand-added copy of a song that has started or been taken out.
-    pub fn forget_added(&mut self, id: &str) {
-        if let Some(index) = self.added.iter().position(|added| added == id) {
-            self.added.remove(index);
-        }
+    /// What else is up next, with each song's place in `upcoming`.
+    pub fn rest(&self) -> impl Iterator<Item = (usize, &Track)> {
+        self.upcoming.iter().enumerate().filter(|(_, track)| !track.queued)
     }
 
-    /// Whether a song added by hand is still waiting: what an album or a playlist left
-    /// in the queue can be had again, this cannot.
-    pub fn has_added(&self) -> bool {
-        self.upcoming.iter().any(|track| self.added.contains(&track.id))
+    /// Puts songs the listener chose into their queue: to play next, or after the ones
+    /// already waiting there.
+    pub fn add(&mut self, tracks: impl IntoIterator<Item = Track>, next: bool) {
+        let index = if next { 0 } else { self.own().last().map_or(0, |(index, _)| index + 1) };
+        let tracks = tracks.into_iter().map(|track| Track { queued: true, ..track });
+        self.upcoming.splice(index..index, tracks);
     }
 
-    /// Replaces everything that was to come.
-    pub fn replace(&mut self, upcoming: Vec<Track>) {
-        self.upcoming = upcoming;
-        self.added.clear();
+    /// Replaces what was to come, keeping the listener's own queue. The first of the new
+    /// songs is the one about to start, so their queue follows it.
+    pub fn replace(&mut self, tracks: Vec<Track>) {
+        let mut own = std::mem::take(&mut self.upcoming);
+        own.retain(|track| track.queued);
+        self.upcoming = tracks.into_iter().map(|track| Track { queued: false, ..track }).collect();
+        let index = self.upcoming.len().min(1);
+        self.upcoming.splice(index..index, own);
+    }
+
+    pub fn clear_own(&mut self) {
+        self.upcoming.retain(|track| !track.queued);
+    }
+
+    pub fn clear_rest(&mut self) {
+        self.upcoming.retain(|track| track.queued);
+    }
+
+    pub fn playing_own(&self) -> bool {
+        self.playing_own
     }
 
     fn remember(&mut self, track: Track) {
@@ -184,7 +201,7 @@ impl Queue {
 
     pub fn start(&mut self, mut track: Track) -> Track {
         track.room_hint = false;
-        self.forget_added(&track.id);
+        self.playing_own = std::mem::take(&mut track.queued);
         if let Some(last) = self.current.replace(track.clone())
             && !last.same_song(&track)
         {
@@ -220,7 +237,9 @@ impl Queue {
             return self.current.clone();
         };
         if let Some(current) = self.current.replace(previous.clone()) {
-            self.upcoming.insert(0, current);
+            // Their own queue still comes first.
+            let index = self.upcoming.iter().take_while(|track| track.queued).count();
+            self.upcoming.insert(index, current);
         }
         Some(previous)
     }
@@ -274,8 +293,14 @@ impl Queue {
         self.played.iter().rev()
     }
 
+    /// Mixes what is up next; the listener's own queue keeps its order.
     pub fn shuffle(&mut self) {
-        self.upcoming.shuffle(&mut rand::rng());
+        let places: Vec<usize> = self.rest().map(|(index, _)| index).collect();
+        let mut songs: Vec<Track> = places.iter().map(|&index| self.upcoming[index].clone()).collect();
+        songs.shuffle(&mut rand::rng());
+        for (index, song) in places.into_iter().zip(songs) {
+            self.upcoming[index] = song;
+        }
     }
 }
 
@@ -1278,21 +1303,30 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn only_songs_added_by_hand_are_worth_asking_about() {
+    fn the_own_queue_plays_first_and_outlives_what_replaces_the_rest() {
         let song = |id: &str| Track { id: id.into(), ..Default::default() };
+        let ids = |queue: &Queue| queue.upcoming.iter().map(|track| track.id.clone()).collect::<Vec<_>>();
         let mut queue = Queue::default();
-        queue.replace(vec![song("1"), song("2")]);
-        assert!(!queue.has_added(), "an album's own songs");
-        queue.add(song("9"), true);
-        queue.add(song("2"), false);
-        assert!(queue.has_added());
+        queue.replace(vec![song("1"), song("2"), song("3")]);
+        assert_eq!(queue.jump(0).unwrap().id, "1");
+        queue.add([song("a")], false);
+        queue.add([song("b")], false);
+        queue.add([song("n")], true);
+        assert_eq!(ids(&queue), ["n", "a", "b", "2", "3"]);
+        assert!(!queue.jump(0).unwrap().queued);
+        assert!(queue.playing_own());
+        queue.shuffle();
+        assert_eq!(ids(&queue)[..2], ["a", "b"]);
+        assert_eq!(queue.previous().unwrap().id, "1");
+        assert_eq!(ids(&queue)[..3], ["a", "b", "n"], "back, and the own queue is still first");
+        queue.replace(vec![song("7"), song("8")]);
+        assert_eq!(ids(&queue), ["7", "a", "b", "8"], "the chosen song, then the own queue");
         queue.jump(0);
-        queue.upcoming.pop();
-        queue.forget_added("2");
-        assert!(!queue.has_added(), "one was played, the other taken out");
-        queue.add(song("9"), false);
-        queue.replace(vec![song("9")]);
-        assert!(!queue.has_added());
+        queue.clear_rest();
+        assert_eq!(ids(&queue), ["a", "b"]);
+        queue.upcoming.push(song("9"));
+        queue.clear_own();
+        assert_eq!(ids(&queue), ["9"]);
     }
 
     #[test]

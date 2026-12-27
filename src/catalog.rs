@@ -571,6 +571,7 @@ impl Resource {
             .or_else(|| catalog.and_then(|entry| entry.attributes.artwork.as_ref()));
         Some(Track {
             room_hint: false,
+            queued: false,
             id: id.into(),
             store: store.into(),
             title: attributes.name.clone(),

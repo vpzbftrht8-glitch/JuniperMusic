@@ -171,8 +171,6 @@ SDK не обновил сессию Apple Music. Войдите заново в
 # Window
 Загружаем треки подборки…	Loading the collection's tracks…
 Закрыть Juniper Music?	Close Juniper Music?
-Заменить	Replace
-Заменить очередь?	Replace the queue?
 Меню свёрнуто	Menu collapsed
 Навигация	Navigation
 Отмена	Cancel
@@ -473,7 +471,6 @@ discord статус presence активность профиль	discord status
 Добавить ключ	Add key
 Дополнительно	Advanced
 Дополнять Apple Music	Fill gaps in Apple Music
-Замена очереди	Replacing the queue
 Заменить ключ	Replace key
 Запуск	Startup
 Звук	Sound
@@ -571,7 +568,6 @@ discord статус presence активность профиль	discord status
 Сохраняем сессию…	Saving the session…
 Сочетания клавиш	Keyboard shortcuts
 Спрашивать перед закрытием окна.	Ask before closing the window.
-Спрашивать, если в очереди есть песни, добавленные вручную.	Ask when the queue holds songs you added yourself.
 Статус в Discord	Discord status
 Стиль текста	Lyrics style
 Тексты песен	Lyrics
@@ -1001,3 +997,7 @@ Spotify (из кэша)	Spotify (cached)
 Загрузить TTML только на это прослушивание	Load TTML for this playback only
 Убрать свой текст	Remove own lyrics
 Увеличить обложку	Enlarge cover
+Моя очередь	Your queue
+Очистить мою очередь?	Clear your queue?
+Очистка очереди	Clearing the queue
+Спрашивать перед очисткой очереди.	Ask before the queue is cleared.

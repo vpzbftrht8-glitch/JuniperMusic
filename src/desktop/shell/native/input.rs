@@ -282,6 +282,13 @@ pub(in crate::desktop) fn capture_keys(on: bool) {
     CAPTURE.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// Whether a track's menu is open, which makes Q one of its keys.
+static TRACK_MENU: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(in crate::desktop) fn track_menu(open: bool) {
+    TRACK_MENU.store(open, std::sync::atomic::Ordering::Relaxed);
+}
+
 pub(super) fn shortcut(
     key: &WinitKey,
     physical_key: PhysicalKey,
@@ -299,6 +306,13 @@ pub(super) fn shortcut(
         }
     };
     let capture = CAPTURE.load(std::sync::atomic::Ordering::Relaxed);
+    if !capture
+        && mods.is_empty()
+        && TRACK_MENU.load(std::sync::atomic::Ordering::Relaxed)
+        && physical_key == PhysicalKey::Code(winit::keyboard::KeyCode::KeyQ)
+    {
+        return Some(WindowEvent::Shortcut { key: Key::Character("q".to_owned()), modifiers: Modifiers::empty() });
+    }
     shortcut_in(bound, capture, key, physical_key, mods, text_input, control)
 }
 

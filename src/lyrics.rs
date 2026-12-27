@@ -137,6 +137,23 @@ pub struct VocalGroup {
     pub translated: Option<String>,
 }
 
+impl VocalGroup {
+    /// Background vocals arrive in brackets, "(I love)". Their own line already sets them
+    /// apart, so the brackets go.
+    fn without_brackets(mut self) -> Self {
+        let strip = |text: &str| text.replace(['(', ')', '\u{ff08}', '\u{ff09}'], "");
+        self.text = strip(&self.text).trim().to_owned();
+        self.romanized = self.romanized.map(|text| strip(&text).trim().to_owned()).filter(|text| !text.is_empty());
+        self.translated = self.translated.map(|text| strip(&text).trim().to_owned()).filter(|text| !text.is_empty());
+        for word in &mut self.words {
+            word.text = strip(&word.text);
+            word.romanized = word.romanized.as_deref().map(strip);
+        }
+        self.words.retain(|word| !word.text.trim().is_empty());
+        self
+    }
+}
+
 #[derive(Default)]
 pub struct Word {
     pub time: u64,

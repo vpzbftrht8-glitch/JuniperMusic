@@ -132,6 +132,8 @@ const (
 	maxAhead = 6 * time.Minute
 	// How long a stop waits for the decoder before it aborts the native helper.
 	stopGrace = 3 * time.Second
+	// The pause before a song that failed to open is tried once more.
+	openRetryDelay = time.Second
 )
 
 func planKey(account, id, quality string) string { return account + "\x00" + id + "\x00" + quality }
@@ -456,7 +458,9 @@ func (p *Player) run(j *job, resolver Resolver, id, quality string, ahead *prepa
 			input = ready
 		}
 	}
-	if err == nil && input == nil && j.ctx.Err() == nil {
+	// A song that fails to open is asked for once more with fresh addresses: the service
+	// and its CDN fail now and then for a moment.
+	for attempt := 0; err == nil && input == nil && j.ctx.Err() == nil; attempt++ {
 		var plan catalog.Plan
 		plan, err = p.resolve(j.ctx, resolver, id, quality)
 		if err == nil {
@@ -468,6 +472,14 @@ func (p *Player) run(j *job, resolver Resolver, id, quality string, ahead *prepa
 			if err != nil && j.ctx.Err() == nil {
 				p.forgetPlan(resolver, id, quality)
 			}
+		}
+		if err == nil || attempt == 1 || classify(err) != "unavailable" {
+			break
+		}
+		select {
+		case <-j.ctx.Done():
+		case <-time.After(openRetryDelay):
+			err = nil
 		}
 	}
 	if err == nil && keys == nil && j.ctx.Err() == nil {

@@ -23,6 +23,16 @@ pub(in crate::desktop) fn LyricsStage() -> Element {
         .then(|| player.settings.queue.upcoming.first())
         .flatten();
     let now = options.now_playing.then_some(track).flatten();
+    let animate = player.settings.motion_artwork && super::super::motion_allowed(&player.settings);
+    let motion = player.stage_motion.as_ref()
+        .filter(|(id, _)| animate && track.is_some_and(|track| track.id == *id))
+        .and_then(|(_, motion)| motion.clone());
+    let wanted = (animate && artwork).then(|| track.map(|track| track.id.clone())).flatten();
+    use_effect(use_reactive((&wanted,), move |(wanted,)| {
+        if wanted.is_some() {
+            ui.update(Player::load_stage_motion);
+        }
+    }));
     rsx! {
         main { class: "lyrics-stage", "aria-label": t("Текст на весь экран"),
             "data-artwork": if artwork { "left" } else if poster { "poster" } else { "hidden" },
@@ -51,7 +61,8 @@ pub(in crate::desktop) fn LyricsStage() -> Element {
             if artwork {
                 div { class: "lyrics-stage-cover",
                     div { class: "lyrics-stage-stack",
-                        Cover { art: track.and_then(|track| track.art.clone()), pixels: 720, eager: true }
+                        Cover { art: track.and_then(|track| track.art.clone()), pixels: 720, eager: true,
+                            motion, large_motion: true }
                         if buttons { super::super::controls::PlayerControls {} }
                     }
                 }
@@ -269,7 +280,7 @@ pub(super) fn LyricsPanel(#[props(default)] stage: bool) -> Element {
                     }
                 }
                 // In the side panel only: full screen keeps its three buttons.
-                if let Some(track) = track.as_ref().filter(|_| !stage) {
+                if let Some(track) = track.as_ref() {
                     ContextMenu { label: t("Свой текст TTML"), icon: "pencil", class: "lyrics-file",
                         OwnLyricsMenu { id: track.id.clone(), once: player.plays_own_lyrics_once(&track.id) }
                     }

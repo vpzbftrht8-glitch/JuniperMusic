@@ -356,6 +356,7 @@ time { font-variant-numeric: tabular-nums; }
 .popover-body button:not(.icon-button) { padding: 8px 10px; border-radius: 6px; }
 .popover-body button:not([disabled]):hover { background: var(--hover); }
 .popover-body button[disabled] { opacity: .5; }
+.menu-key { margin-left: auto; padding-left: 16px; color: var(--muted); font-size: var(--type-caption); }
 .menu-note { padding: 6px 10px; color: var(--muted); font-size: var(--type-caption); line-height: var(--line-caption); letter-spacing: var(--track-caption); }
 .volume-body { grid-template-columns: 32px 126px 37px; gap: 8px; align-items: center; }
 .volume-body output { text-align: right; color: var(--muted); font-size: var(--type-secondary); padding-right: 4px; font-variant-numeric: tabular-nums; }

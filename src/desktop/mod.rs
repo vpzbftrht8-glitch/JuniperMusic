@@ -763,9 +763,7 @@ fn Confirm() -> Element {
     let item = ui.player.peek().confirmation.clone();
     let (title, label) = match item {
         Some(Confirmation::ClearQueue) => (t("Очистить очередь?"), t("Очистить")),
-        Some(Confirmation::ReplaceQueue { .. } | Confirmation::ReplaceLibraryQueue { .. }) => {
-            (t("Заменить очередь?"), t("Заменить"))
-        }
+        Some(Confirmation::ClearOwnQueue) => (t("Очистить мою очередь?"), t("Очистить")),
         Some(Confirmation::Exit) => (t("Закрыть Juniper Music?"), t("Закрыть")),
         Some(Confirmation::RemovePlaylist(_)) => (t("Удалить плейлист из медиатеки Apple Music?"), t("Удалить плейлист")),
         None => return rsx! {},
@@ -798,8 +796,7 @@ fn Confirm() -> Element {
                         let item = state.write().confirmation.take();
                         match item {
                             Some(Confirmation::ClearQueue) => ui.update(Player::clear_queue),
-                            Some(Confirmation::ReplaceQueue { tracks, shuffle }) => ui.update(|p| p.replace_queue(tracks, shuffle)),
-                            Some(Confirmation::ReplaceLibraryQueue { tracks }) => ui.update(|p| p.replace_library_queue(tracks)),
+                            Some(Confirmation::ClearOwnQueue) => ui.update(Player::clear_own_queue),
                             Some(Confirmation::Exit) => finish_close(ui, &window),
                             Some(Confirmation::RemovePlaylist(_)) | None => {}
                         }

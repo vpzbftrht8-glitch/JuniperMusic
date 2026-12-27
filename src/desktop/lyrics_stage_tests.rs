@@ -2,6 +2,7 @@
 // buttons take clicks over their whole box, and a vocal line that wraps keeps its words in
 // place while it becomes active. Included into `stress::whole_app::lyrics_stage`.
 use super::*;
+use super::super::super::player::{QueueTab, TrackAction};
 
 fn line(time: u64, text: &str) -> Line {
     let mut at = time;
@@ -106,7 +107,7 @@ fn stage_buttons_take_clicks_over_their_whole_box() {
     let _runtime = runtime.enter();
     let (mut doc, ui) = stage([1280, 800]);
     let buttons = doc.rects(".lyrics-stage-actions .icon-button");
-    assert_eq!(buttons.len(), 3, "settings, side panel and close");
+    assert_eq!(buttons.len(), 4, "settings, own lyrics, side panel and close");
     for rect in &buttons {
         for fy in [0.08, 0.3, 0.5, 0.7, 0.92] {
             for fx in [0.08, 0.3, 0.5, 0.7, 0.92] {
@@ -405,7 +406,7 @@ fn every_style_has_the_stage_settings() {
     let _runtime = runtime.enter();
     for style in STYLES {
         let (mut doc, _ui) = stage_in(style, [1280, 800]);
-        assert_eq!(doc.rects(".lyrics-stage-actions .icon-button").len(), 3, "{style:?}: settings, side panel and close");
+        assert_eq!(doc.rects(".lyrics-stage-actions .icon-button").len(), 4, "{style:?}: settings, own lyrics, side panel and close");
         let rect = doc.rect(".lyrics-stage-actions .lyrics-options > .icon-button").expect("the settings button");
         doc.click(rect.x + rect.width / 2.0, rect.y + rect.height / 2.0);
         let modal = doc.rect(".lyrics-options-modal").unwrap_or_else(|| panic!("{style:?}: the window opens"));
@@ -559,10 +560,10 @@ fn the_stage_buttons_corner_never_drags_the_window() {
         for [width, height] in SIZES {
             let (doc, _ui) = stage_in(style, [width, height]);
             let buttons = doc.rects(".lyrics-stage-actions .icon-button");
-            assert_eq!(buttons.len(), 3);
+            assert_eq!(buttons.len(), 4);
             for button in &buttons {
                 assert!(button.width == 32.0 && button.height == 32.0 && button.y == buttons[0].y,
-                    "{style:?}: the three buttons are one size on one line: {buttons:?}");
+                    "{style:?}: the buttons are one size on one line: {buttons:?}");
             }
             let left = buttons.iter().map(|b| b.x).fold(f64::MAX, f64::min) - 12.0;
             let bottom = buttons.iter().map(|b| b.y + b.height).fold(f64::MIN, f64::max);
@@ -673,4 +674,49 @@ fn the_title_row_has_the_favourite_and_the_volume() {
             && body.x + body.width <= width as f64 + 0.5 && body.y + body.height <= height as f64 + 0.5, "{body:?}");
         doc.screenshot(&format!("stage-volume-{width}x{height}"));
     }
+}
+
+/// Q on a song's open menu puts it at the end of the listener's own queue, which then shows
+/// itself on a tab of the queue panel.
+#[test]
+fn q_on_a_track_menu_fills_the_own_queue() {
+    let runtime = runtime();
+    let _runtime = runtime.enter();
+    let mut player = app_player();
+    player.state.status = Playback::Paused;
+    player.settings.queue.upcoming = (2..=5)
+        .map(|n| Track { id: n.to_string(), title: format!("Song {n}"), artist: "Artist".into(), duration: 180_000, ..Track::default() })
+        .collect();
+    let (mut doc, ui) = open_with(player, 1100, 720);
+    doc.update(|| ui.update(|p| p.toggle_queue_panel()));
+    doc.settle();
+    for (row, id) in [(2, "4"), (3, "5")] {
+        let rows = doc.rects(".listen-panel .track-row");
+        let rect = &rows[row];
+        doc.right_click(rect.x + 60.0, rect.y + rect.height / 2.0);
+        doc.settle();
+        doc.screenshot(&format!("own-queue-menu-{id}"));
+        doc.update(|| super::super::super::controls::native_shortcut(ui, Key::Character("q".into()), Modifiers::empty()));
+        doc.settle();
+        assert!(ui.player.peek().settings.queue.own().any(|(_, track)| track.id == id));
+    }
+    let own: Vec<_> = ui.player.peek().settings.queue.own().map(|(_, track)| track.id.clone()).collect();
+    assert_eq!(own, ["4", "5"], "each goes after the last");
+    assert_eq!(doc.rects(".listen-panel .track-row").len(), 4, "the songs added from the list stay in it too");
+    doc.update(|| ui.update(|p| p.queue_tab = QueueTab::Own));
+    doc.settle();
+    assert_eq!(doc.rects(".listen-panel .track-row").len(), 2);
+    doc.screenshot("own-queue-tab");
+
+    // With the panel shut, the first song of a new queue opens it on that queue.
+    doc.update(|| ui.update(|p| {
+        p.clear_own_queue();
+        p.toggle_queue_panel();
+        p.queue_tab = QueueTab::Next;
+        let track = p.settings.queue.upcoming[0].clone();
+        p.track_action(&track, TrackAction::Queue);
+    }));
+    doc.settle();
+    assert_eq!(ui.player.peek().queue_tab, QueueTab::Own);
+    assert_eq!(doc.rects(".listen-panel .track-row").len(), 1);
 }

@@ -40,7 +40,7 @@ use self::{head::*, input::*};
 pub(in crate::desktop) use self::{render::*, window::*};
 // Named, so they win over the same names in `dioxus::prelude::*`.
 pub(in crate::desktop) use self::render::launch;
-pub(in crate::desktop) use self::input::{bind_hotkeys, capture_keys};
+pub(in crate::desktop) use self::input::{bind_hotkeys, capture_keys, track_menu};
 use self::window::Action;
 
 /// Wheel notches ease over this long, like Chrome and Edge on Windows; touchpads scroll at once.

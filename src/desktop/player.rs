@@ -45,11 +45,18 @@ impl Login {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum QueueTab {
+    Next,
+    /// The listener's own queue.
+    Own,
+    History,
+}
+
 #[derive(Clone)]
 pub(super) enum Confirmation {
     ClearQueue,
-    ReplaceQueue { tracks: Vec<Track>, shuffle: bool },
-    ReplaceLibraryQueue { tracks: Vec<Track> },
+    ClearOwnQueue,
     RemovePlaylist(Box<Collection>),
     Exit,
 }
@@ -316,12 +323,15 @@ pub(super) struct Player {
     pub(super) lyrics_options: bool,
     /// The cover shown large over the window: its artwork and animation.
     pub(super) zoomed_cover: Option<(String, Option<String>)>,
+    /// The animated cover of the song on the full-screen lyrics: its id, and the animation
+    /// once the album is known to have one.
+    pub(super) stage_motion: Option<(String, Option<String>)>,
     /// Lyrics from a file for this playback only, by song id.
     one_play_lyrics: Option<(String, Arc<Lyrics>)>,
     pub(super) confirmation: Option<Confirmation>,
     pub(super) muted: bool,
     pub(super) queue_panel_open: bool,
-    pub(super) show_history: bool,
+    pub(super) queue_tab: QueueTab,
     pub(super) login: Login,
     pub(super) lyrics_open: bool,
     pub(super) lyrics_stage: bool,
@@ -410,11 +420,12 @@ impl Player {
             artist_info: false,
             lyrics_options: false,
             zoomed_cover: None,
+            stage_motion: None,
             one_play_lyrics: None,
             confirmation: None,
             muted: false,
             queue_panel_open: false,
-            show_history: false,
+            queue_tab: QueueTab::Next,
             login: Login::default(),
             lyrics_open: false,
             lyrics_stage: false,
@@ -798,7 +809,7 @@ impl Player {
                 }
                 match result {
                     Ok(tracks) if !tracks.is_empty() => {
-                        self.settings.queue.upcoming = tracks;
+                        self.settings.queue.replace(tracks);
                         self.next(false);
                     }
                     Ok(_) => self.notice(t("Волна не нашла подходящих треков.")),
@@ -822,6 +833,14 @@ impl Player {
                     if let Some(info) = info {
                         self.artist_data.insert(provider, info);
                     }
+                }
+            }
+            Event::CoverMotion(id, motion) => {
+                if let Some((song, held)) = &mut self.stage_motion
+                    && *song == id
+                {
+                    *held = motion;
+                    self.changed();
                 }
             }
             Event::Lyrics(id, result) if id == self.lyrics_id => {
@@ -1041,6 +1060,18 @@ impl Player {
         }
     }
 
+    /// Looks up the animated cover of the current song for the full-screen lyrics, once.
+    pub(super) fn load_stage_motion(&mut self) {
+        let Some(track) = self.settings.queue.current.clone() else { return };
+        if !self.has_catalog() || self.stage_motion.as_ref().is_some_and(|(id, _)| *id == track.id) {
+            return;
+        }
+        self.stage_motion = Some((track.id.clone(), None));
+        if track.in_catalog() && !track.album.is_empty() {
+            self.send(Command::CoverMotion(track));
+        }
+    }
+
     pub(super) fn changed(&mut self) {
         self.dirty = Some(Instant::now());
     }
@@ -1234,13 +1265,7 @@ impl Player {
             CollectionAction::Play => self.play_collection(tracks, false),
             CollectionAction::Shuffle => self.play_collection(tracks, true),
             CollectionAction::Next | CollectionAction::Append => {
-                let queue = &mut self.settings.queue.upcoming;
-                let index = if matches!(action, CollectionAction::Next) {
-                    0
-                } else {
-                    queue.len()
-                };
-                queue.splice(index..index, tracks);
+                self.settings.queue.add(tracks, matches!(action, CollectionAction::Next));
                 self.changed();
                 self.notice(t("Треки добавлены в очередь."));
             }
@@ -1277,7 +1302,7 @@ impl Player {
         let fade_in = self.fade_out.take().is_some();
         self.radio = None;
         // Any song but the station's own ends a song station.
-        if self.station_flow.as_ref().is_some_and(|flow| !flow.plays(&track.id)) {
+        if !self.settings.queue.playing_own() && self.station_flow.as_ref().is_some_and(|flow| !flow.plays(&track.id)) {
             self.station_flow = None;
         }
         self.pending_collection = None;
@@ -1473,12 +1498,18 @@ impl Player {
             TrackAction::Play => self.play(track.clone()),
             TrackAction::Playlist => self.choose_playlist(vec![track.clone()]),
             TrackAction::Next => {
-                self.settings.queue.add(track.clone(), true);
+                self.settings.queue.add([track.clone()], true);
                 self.changed();
                 self.notice(t("Трек будет следующим в очереди."));
             }
             TrackAction::Queue => {
-                self.settings.queue.add(track.clone(), false);
+                let first = self.settings.queue.own().next().is_none();
+                self.settings.queue.add([track.clone()], false);
+                // A queue that has just come to be shows itself.
+                if first && !self.queue_panel_open && !self.lyrics_open && !self.lyrics_stage && !self.settings.mini && self.view != View::Queue {
+                    self.queue_panel_open = true;
+                    self.queue_tab = QueueTab::Own;
+                }
                 self.changed();
                 self.notice(t("Трек добавлен в очередь."));
             }
@@ -1495,8 +1526,7 @@ impl Player {
             }
             TrackAction::Remove(index) => {
                 if index < self.settings.queue.upcoming.len() {
-                    let removed = self.settings.queue.upcoming.remove(index);
-                    self.settings.queue.forget_added(&removed.id);
+                    self.settings.queue.upcoming.remove(index);
                     self.changed();
                 }
             }
@@ -1708,11 +1738,7 @@ impl Player {
         if !self.playable() || tracks.is_empty() {
             return;
         }
-        if self.settings.confirm_queue && self.settings.queue.has_added() {
-            self.confirmation = Some(Confirmation::ReplaceQueue { tracks, shuffle });
-        } else {
-            self.replace_queue(tracks, shuffle);
-        }
+        self.replace_queue(tracks, shuffle);
     }
 
     pub(super) fn play_library_from(&mut self, ordered: &[Track], index: usize) {
@@ -1735,11 +1761,7 @@ impl Player {
             tracks.shuffle(&mut rand::rng());
         }
         tracks.insert(0, current.clone());
-        if self.settings.confirm_queue && self.settings.queue.has_added() {
-            self.confirmation = Some(Confirmation::ReplaceLibraryQueue { tracks });
-        } else {
-            self.replace_library_queue(tracks);
-        }
+        self.replace_library_queue(tracks);
     }
 
     pub(super) fn replace_library_queue(&mut self, tracks: Vec<Track>) {
@@ -1747,12 +1769,13 @@ impl Player {
         self.next(false);
     }
 
-    pub(super) fn replace_queue(&mut self, tracks: Vec<Track>, shuffle: bool) {
-        self.settings.queue.replace(tracks);
+    pub(super) fn replace_queue(&mut self, mut tracks: Vec<Track>, shuffle: bool) {
         self.settings.shuffle = shuffle;
         if shuffle {
-            self.settings.queue.shuffle();
+            use rand::seq::SliceRandom;
+            tracks.shuffle(&mut rand::rng());
         }
+        self.settings.queue.replace(tracks);
         self.next(false);
     }
 
@@ -1987,12 +2010,31 @@ impl Player {
     }
 
     pub(super) fn clear_queue(&mut self) {
-        self.settings.queue.upcoming.clear();
+        self.settings.queue.clear_rest();
         self.changed();
+    }
+
+    pub(super) fn clear_own_queue(&mut self) {
+        self.settings.queue.clear_own();
+        self.changed();
+    }
+
+    /// Whether a song is loading, or one has ended and another is about to start.
+    fn between_songs(&self) -> bool {
+        match self.state.status {
+            Playback::Buffering => true,
+            Playback::Ended => !self.settings.queue.upcoming.is_empty() || self.settings.repeat != Repeat::Off,
+            _ => false,
+        }
     }
 
     pub(super) fn update_presence(&self) {
         let Some(engine) = &self.engine else { return };
+        // Between two songs the last one stays up, at its end, rather than the status
+        // blinking off while the next one loads.
+        if self.settings.discord_enabled && self.between_songs() {
+            return;
+        }
         let station = self.radio.as_ref().map(crate::radio::Station::as_track);
         let song = (self.state.status == Playback::Playing)
             .then_some(station.as_ref().or(self.settings.queue.current.as_ref()))

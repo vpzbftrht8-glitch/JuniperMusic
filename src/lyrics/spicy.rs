@@ -639,7 +639,8 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Lyrics, Error> {
                 background: row
                     .background
                     .into_iter()
-                    .map(|group| group.into_vocal(japanese))
+                    .map(|group| group.into_vocal(japanese).without_brackets())
+                    .filter(|vocal| !vocal.text.is_empty())
                     .collect(),
                 romanized: group.romanized.clone(),
                 translated: group.translated.clone(),

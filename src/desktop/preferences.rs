@@ -250,7 +250,7 @@ fn GeneralSettings() -> Element {
             }
         }
         Group { title: t("Подтверждения"),
-            Switch { label: t("Замена очереди"), hint: t("Спрашивать, если в очереди есть песни, добавленные вручную."),
+            Switch { label: t("Очистка очереди"), hint: t("Спрашивать перед очисткой очереди."),
                 checked: player.settings.confirm_queue, change: move |checked| ui.settings(|s| s.confirm_queue = checked) }
             Switch { label: t("Выход из приложения"), hint: t("Спрашивать перед закрытием окна."),
                 checked: player.settings.confirm_exit, change: move |checked| ui.settings(|s| s.confirm_exit = checked) }

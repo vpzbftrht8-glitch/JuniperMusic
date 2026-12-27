@@ -5,7 +5,7 @@ use super::{
     },
     media::{Cover, playlist_art},
     player::{
-        CollectionAction, Confirmation, LibraryTab, Player, TrackAction, View,
+        CollectionAction, Confirmation, LibraryTab, Player, QueueTab, TrackAction, View,
         supports_collection_play,
     },
     preferences::Preferences,

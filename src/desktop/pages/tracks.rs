@@ -10,6 +10,8 @@ pub(super) fn Tracks(
     #[props(default)] table: bool,
     #[props(default)] playlist: bool,
     #[props(default)] album_artist: Option<String>,
+    /// Each row's place in the queue, when the list shows only part of it.
+    #[props(default)] positions: Option<Vec<usize>>,
 ) -> Element {
     let album = album_artist.is_some();
     let mut limit = use_signal(|| 90);
@@ -104,7 +106,8 @@ pub(super) fn Tracks(
                 }
             }
             for (position, (index, track)) in order.into_iter().take(count).enumerate() {
-                TrackRow { key: "{index}-{track.id}", index, position, track: track.clone(), queue, table, album,
+                TrackRow { key: "{index}-{track.id}", index: positions.as_ref().and_then(|places| places.get(index).copied()).unwrap_or(index),
+                    position, track: track.clone(), queue, table, album,
                     show_credit: album_artist.as_ref().is_some_and(|artist| {
                         !track.artist.trim().is_empty() && track.artist.trim() != artist.trim()
                     }),

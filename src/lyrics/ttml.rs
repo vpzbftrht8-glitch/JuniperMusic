@@ -533,7 +533,7 @@ pub(super) fn parse(primary: Option<&str>, localized: Option<&str>) -> Option<Ly
             let background = paragraph
                 .background
                 .into_iter()
-                .map(|vocal| vocal.finish(None, None, japanese))
+                .map(|vocal| vocal.finish(None, None, japanese).without_brackets())
                 .filter(|vocal| !vocal.text.is_empty())
                 .collect();
             lines.push(Line {
@@ -597,7 +597,7 @@ mod tests {
             </itunes:songwriters></itunes:iTunesMetadata></metadata></head>
             <body><div ttm:agent="v2">
                 <p itunes:key="L1" begin="01.20s" end="3s"><span begin="1.2s" end="1.5s">Hel</span><span begin="1.5s" end="1.9s">lo </span><span begin="1.9s" end="2.5s">world</span>
-                    <span ttm:role="x-bg" begin="2.1s" end="2.8s"><span begin="2.1s" end="2.8s">oh</span></span>
+                    <span ttm:role="x-bg" begin="2.1s" end="2.8s"><span begin="2.1s" end="2.8s">(oh)</span></span>
                     <span ttm:role="x-bg" begin="2.2s" end="3s">ah<span ttm:role="x-translation">exclamation</span></span>
                     <span ttm:role="x-roman">Hello world</span>
                 </p>
@@ -618,6 +618,8 @@ mod tests {
         assert!(lines[0].words[0].part_of_word);
         assert_eq!(lines[0].translated.as_deref(), Some("Привет"));
         assert_eq!(lines[0].background.len(), 2);
+        assert_eq!(lines[0].background[0].text, "oh", "without its brackets");
+        assert_eq!(lines[0].background[0].words[0].text, "oh");
         assert_eq!(lines[0].background[1].text, "ah");
         assert_eq!(lines[0].background[1].time, Some(2200));
         assert_eq!(

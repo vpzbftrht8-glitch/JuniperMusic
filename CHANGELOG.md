@@ -10,11 +10,17 @@ All notable changes to Juniper Music are listed here. The format follows
 ## [0.2.6] - 2026-12-27
 
 ### Added
+- Your own queue, on its own tab of the queue: «Add to queue» puts a song at its end, «Play next» at its start. It plays before the rest of what is up next and stays when you play another album or playlist.
+- Q on a song's right-click menu adds it to your queue.
 - The favourite star and the volume beside the title over the full-screen lyrics.
+- Your own TTML lyrics can be added from the full-screen lyrics too.
+- The album's animated cover on the full-screen lyrics.
 - A cover shown large plays its animation at full size (H.264, usually 1080p).
 
 ### Changed
-- «Replacing the queue» asks only when songs you added by hand would be lost.
+- Playing an album or a playlist no longer asks about replacing the queue, as your own queue is kept. The setting now covers clearing a queue.
+- Background vocals are shown without their brackets.
+- The Discord status stays up while the next song loads instead of blinking off.
 
 ### Fixed
 - A background vocal that starts before its lead line is animated when it is sung.

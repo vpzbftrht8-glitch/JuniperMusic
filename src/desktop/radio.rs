@@ -100,6 +100,10 @@ impl Player {
         let upcoming = self.settings.queue.upcoming.len();
         let Some(flow) = self.station_flow.as_mut() else { return false };
         if !current.is_some_and(|id| flow.songs.contains(&id)) {
+            // A song from the listener's own queue only interrupts the station.
+            if self.settings.queue.playing_own() {
+                return false;
+            }
             // The user chose other music: the station has stopped.
             self.station_flow = None;
             return false;
@@ -148,7 +152,7 @@ impl Player {
         flow.started = true;
         if starting {
             self.notice = None;
-            self.settings.queue.upcoming = tracks;
+            self.settings.queue.replace(tracks);
             self.next(false);
         } else {
             let idle = matches!(self.state.status, Playback::Idle | Playback::Ended)
