@@ -259,6 +259,11 @@ fn GeneralSettings() -> Element {
             Switch { label: t("Поверх других окон"), hint: t("Мини-плеер не прячется за другими окнами."),
                 checked: player.settings.mini_on_top, change: move |checked| ui.settings(|s| s.mini_on_top = checked) }
         }
+        Group { title: "Apple Music",
+            Switch { label: t("Отправлять прослушивания"),
+                hint: t("Прослушанные песни учитываются в Replay, «Недавно слушали» и рекомендациях Apple Music."),
+                checked: player.settings.apple_play_activity, change: move |checked| ui.settings(|s| s.apple_play_activity = checked) }
+        }
         Group { title: t("Обновления"),
             Switch { label: t("Проверять обновления"),
                 hint: t("Проверять GitHub раз в сутки. Установка только по вашей команде."),

@@ -65,6 +65,7 @@ impl Player {
             return;
         }
         self.cancel_interruption();
+        self.report_left(crate::catalog::PlayEndReason::ManuallySelectedDifferentItem);
         self.station_flow = None;
         self.pending_seek = None;
         self.pending_collection = None;

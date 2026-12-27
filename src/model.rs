@@ -1006,6 +1006,8 @@ pub struct Settings {
     pub lyrics_size: f32,
     pub lyrics_offset_ms: i32,
     pub spicy_lyrics: crate::lyrics::SpicyMode,
+    /// Tell Apple Music what was listened to (Replay, Recently Played, recommendations).
+    pub apple_play_activity: bool,
     pub discord_enabled: bool,
     pub discord_id: String,
     pub window: [f32; 2],
@@ -1074,6 +1076,7 @@ impl Default for Settings {
             core: CorePaths::default(),
             queue: Queue::default(),
             favorites_playlist: String::new(),
+            apple_play_activity: true,
             recent_searches: vec![],
             hotkeys: std::collections::BTreeMap::new(),
             check_updates: true,
