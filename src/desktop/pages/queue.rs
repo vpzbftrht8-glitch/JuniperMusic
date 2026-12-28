@@ -95,7 +95,7 @@ fn QueueList(part: QueuePart) -> Element {
         if tracks.is_empty() {
             p { class: "empty", if history { {t("В истории пока нет треков.")} } else { {t("Добавьте треки, чтобы продолжить прослушивание.")} } }
         } else {
-            Tracks { key: "{heading}", tracks, queue: !history, positions: (!history).then_some(positions) }
+            Tracks { key: "{heading}", tracks, queue: !history, single: history, positions: (!history).then_some(positions) }
         }
     }
 }

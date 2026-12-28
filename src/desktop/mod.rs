@@ -502,6 +502,7 @@ fn App() -> Element {
             if !mini { search::SearchWindow {} }
             PlaybackFeedback {}
             if player.artist_info { pages::ArtistInfo {} }
+            if player.ttml_manager { pages::KeptLyrics {} }
             release_date::Dialog {}
             marketplace::Detail {}
             if player.login.visible { preferences::SignIn {} }

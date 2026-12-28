@@ -52,9 +52,12 @@ pub(super) fn Tracks(
     #[props(default)] album_artist: Option<String>,
     /// Each row's place in the queue, when the list shows only part of it.
     #[props(default)] positions: Option<Vec<usize>>,
+    /// A click plays the one song and leaves what is up next alone (the history).
+    #[props(default)] single: bool,
 ) -> Element {
     let album = album_artist.is_some();
     let mut limit = use_signal(|| 90);
+    let mut filter = use_signal(String::new);
     let mut sort = use_signal(|| None::<(usize, bool)>);
     let ui = use_context::<Ui>();
     let sorting = sort();
@@ -78,7 +81,6 @@ pub(super) fn Tracks(
     ];
     let dates_available = tracks.iter().any(|track| track.date_added.is_some());
     let total = tracks.len();
-    let count = limit().min(total);
     let mut order = (0..total).collect::<Vec<_>>();
     if table && let Some((column, reversed)) = sorting {
         order.sort_by(|&a, &b| {
@@ -102,13 +104,31 @@ pub(super) fn Tracks(
         });
     }
     let order_indices = Arc::new(order);
-    let library_order = (table || playlist).then(|| LibraryOrder {
+    let library_order = (!queue && !single).then(|| LibraryOrder {
         tracks: tracks.clone(),
         indices: order_indices.clone(),
     });
-    let order = order_indices.iter().map(|&i| (i, &tracks[i]));
+    // A search within the list: it narrows what is shown, never what a click queues.
+    let searchable = (playlist || table) && total > SEARCHABLE;
+    let words: Vec<String> = filter().to_lowercase().split_whitespace().map(str::to_owned).collect();
+    let shown: Vec<(usize, usize)> = order_indices.iter().copied().enumerate()
+        .filter(|&(_, i)| !searchable || matches_words(&tracks[i], &words))
+        .collect();
+    let count = limit().min(shown.len());
+    let remaining = count < shown.len();
+    let nothing = shown.is_empty() && !words.is_empty();
     rsx! {
         div { class: "track-list", class: if table { "song-table" }, class: if album { "album-tracks" }, class: if playlist { "playlist-tracks" },
+            if searchable {
+                div { class: "native-field track-filter",
+                    Placeholder { shown: filter.read().is_empty(), text: t("Поиск в списке") }
+                    input { r#type: "text", value: filter(), "aria-label": t("Поиск в списке"),
+                        onkeydown: move |event| event.stop_propagation(),
+                        oninput: move |event| filter.set(event.value()),
+                    }
+                }
+                if nothing { p { class: "subtle", {t("Ничего не найдено.")} } }
+            }
             if playlist {
                 div { class: "track-columns track-grid",
                     span {}
@@ -144,20 +164,32 @@ pub(super) fn Tracks(
                     }
                 }
             }
-            for (position, (index, track)) in order.take(count).enumerate() {
+            for (position, index, track) in shown.into_iter().take(count).map(|(position, i)| (position, i, &tracks[i])) {
                 TrackRow { key: "{index}-{track.id}", index: positions.as_ref().and_then(|places| places.get(index).copied()).unwrap_or(index),
                     position, track: track.clone(), queue, table, album,
                     show_credit: album_artist.as_ref().is_some_and(|artist| {
                         !track.artist.trim().is_empty() && track.artist.trim() != artist.trim()
                     }),
                     library_order: library_order.clone(),
+                    playlist: playlist && !table,
                 }
             }
         }
-        if count < total {
+        if remaining {
             button { class: "button more-tracks", onclick: move |_| *limit.write() += 90, {t("Показать ещё")} }
         }
     }
+}
+
+/// Lists shorter than this need no search of their own.
+const SEARCHABLE: usize = 8;
+
+fn matches_words(track: &Track, words: &[String]) -> bool {
+    if words.is_empty() {
+        return true;
+    }
+    let text = format!("{} {} {}", track.title, track.artist, track.album).to_lowercase();
+    words.iter().all(|word| text.contains(word.as_str()))
 }
 
 pub(super) fn compare_added(left: Option<i64>, right: Option<i64>, descending: bool) -> std::cmp::Ordering {
@@ -186,6 +218,7 @@ pub(super) fn TrackRow(
     album: bool,
     show_credit: bool,
     library_order: Option<LibraryOrder>,
+    playlist: bool,
 ) -> Element {
     let ui = use_context::<Ui>();
     let menu = super::super::controls::use_menu_scope();
@@ -211,7 +244,6 @@ pub(super) fn TrackRow(
     let open_album = track.clone();
     let enabled = track.playable() && player.playable();
     let artist_enabled = !track.artist.trim().is_empty() && player.has_catalog();
-    let playlist = !table && library_order.is_some();
     let favorite = (album || table || playlist) && player.remote_favorite(&track);
     let date = track.date_added.and_then(date_added);
     let plays = track

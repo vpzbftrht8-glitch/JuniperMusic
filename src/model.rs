@@ -149,6 +149,9 @@ pub struct Queue {
     play_counts: Option<HashMap<String, HashMap<String, u32>>>,
     /// Whether the current song came out of the listener's own queue.
     playing_own: bool,
+    /// The whole list that was started (an album, a playlist), for Repeat All to go round.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    context: Vec<Track>,
 }
 
 impl Queue {
@@ -175,9 +178,19 @@ impl Queue {
     pub fn replace(&mut self, tracks: Vec<Track>) {
         let mut own = std::mem::take(&mut self.upcoming);
         own.retain(|track| track.queued);
+        self.set_context(tracks.clone());
         self.upcoming = tracks.into_iter().map(|track| Track { queued: false, ..track }).collect();
         let index = self.upcoming.len().min(1);
         self.upcoming.splice(index..index, own);
+    }
+
+    /// The list Repeat All starts again once nothing is left to come.
+    pub fn set_context(&mut self, mut tracks: Vec<Track>) {
+        tracks.truncate(MAX_UPCOMING_IMPORT);
+        for track in &mut tracks {
+            track.queued = false;
+        }
+        self.context = tracks;
     }
 
     pub fn clear_own(&mut self) {
@@ -186,6 +199,13 @@ impl Queue {
 
     pub fn clear_rest(&mut self) {
         self.upcoming.retain(|track| track.queued);
+        self.context.clear();
+    }
+
+    /// Takes the songs `out` picks from what is up next and from what Repeat All goes round.
+    pub fn drop_from_rest(&mut self, out: impl Fn(&Track) -> bool) {
+        self.upcoming.retain(|track| track.queued || !out(track));
+        self.context.retain(|track| !out(track));
     }
 
     pub fn playing_own(&self) -> bool {
@@ -214,7 +234,12 @@ impl Queue {
         if ended && repeat == Repeat::One {
             return self.current.clone();
         }
-        if self.upcoming.is_empty() && repeat == Repeat::All {
+        if self.upcoming.is_empty() && repeat == Repeat::All && !self.context.is_empty() {
+            self.upcoming = self.context.clone();
+            if shuffle {
+                self.shuffle();
+            }
+        } else if self.upcoming.is_empty() && repeat == Repeat::All {
             self.upcoming = std::mem::take(&mut self.history);
             self.upcoming.extend(self.current.take());
             if shuffle {
@@ -307,6 +332,18 @@ impl Queue {
             self.upcoming[index] = song;
         }
     }
+}
+
+/// Whether `credit`, the artists a song or album is by, names one of the `blocked`.
+pub fn credits_blocked(blocked: &[String], credit: &str) -> bool {
+    if blocked.is_empty() {
+        return false;
+    }
+    let credit = credit.to_lowercase();
+    blocked.iter().map(|name| name.to_lowercase()).any(|name| {
+        credit == name
+            || credit.replace(" feat. ", ", ").replace(" & ", ", ").split(", ").any(|part| part == name)
+    })
 }
 
 /// What an export file says it is, so another JSON file is not read as one.
@@ -1008,6 +1045,8 @@ pub struct Settings {
     pub spicy_lyrics: crate::lyrics::SpicyMode,
     /// Tell Apple Music what was listened to (Replay, Recently Played, recommendations).
     pub apple_play_activity: bool,
+    /// Artists whose songs the queue leaves out, by name.
+    pub blocked_artists: Vec<String>,
     pub discord_enabled: bool,
     pub discord_id: String,
     pub window: [f32; 2],
@@ -1077,6 +1116,7 @@ impl Default for Settings {
             queue: Queue::default(),
             favorites_playlist: String::new(),
             apple_play_activity: true,
+            blocked_artists: Vec::new(),
             recent_searches: vec![],
             hotkeys: std::collections::BTreeMap::new(),
             check_updates: true,
@@ -1723,5 +1763,19 @@ mod tests {
         assert!(options.now_playing && !options.up_next);
         assert_eq!(options.artwork, LyricStageArtwork::Hidden);
         assert_eq!(options.background, LyricStageBackground::Artwork);
+    }
+}
+
+#[cfg(test)]
+mod blocked_tests {
+    use super::credits_blocked;
+
+    #[test]
+    fn a_blocked_artist_is_found_among_a_songs_artists() {
+        let blocked = vec!["Black Country, New Road".to_owned(), "Sia".to_owned()];
+        assert!(credits_blocked(&blocked, "Black Country, New Road"));
+        assert!(credits_blocked(&blocked, "Someone & sia"));
+        assert!(!credits_blocked(&blocked, "Siam"));
+        assert!(!credits_blocked(&[], "Sia"));
     }
 }

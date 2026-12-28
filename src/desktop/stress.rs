@@ -1443,7 +1443,7 @@ mod whole_app {
                 let items = doc.texts(".context-menu[aria-label=\"Действия с артистом\"] > button");
                 assert_eq!(items, [
                     "Перемешать «Dora»", "Воспроизвести следующим", "Добавить в очередь",
-                    "В избранное Apple Music", "Об артисте", "Найти в Apple Music",
+                    "В избранное Apple Music", "Об артисте", "Заблокировать артиста", "Найти в Apple Music",
                 ], "{width}");
                 assert_eq!(doc.texts(".context-menu[aria-label=\"Действия с артистом\"] > hr").len(), 2);
                 let separator = doc.rect(".context-menu[aria-label=\"Действия с артистом\"] > hr").unwrap();

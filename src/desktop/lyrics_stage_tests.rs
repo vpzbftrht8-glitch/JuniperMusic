@@ -719,3 +719,18 @@ fn q_on_a_track_menu_fills_the_own_queue() {
     assert_eq!(ui.player.peek().queue_tab, QueueTab::Next);
     assert_eq!(doc.rects(".listen-panel .own-queue .track-row").len(), 1);
 }
+
+#[test]
+fn the_saved_ttml_window_opens_over_the_full_screen_lyrics() {
+    let runtime = runtime();
+    let _runtime = runtime.enter();
+    let (mut doc, ui) = stage([1100, 720]);
+    doc.update(|| ui.update(|p| p.ttml_manager = true));
+    doc.settle();
+    doc.screenshot("saved-ttml-window");
+    let buttons = doc.rects(".dialog button, [role=dialog] button, .modal button");
+    let close = buttons.first().expect("the window has its buttons");
+    doc.click(close.x + close.width / 2.0, close.y + close.height / 2.0);
+    doc.settle();
+    assert!(!ui.player.peek().ttml_manager, "the window takes the click, above the lyrics");
+}

@@ -29,12 +29,12 @@ mod queue;
 mod stage;
 mod tracks;
 
-pub(super) use artist::ArtistInfo;
+pub(super) use artist::{ArtistInfo, copy_music_link};
 pub(super) use collection::localized_release_date;
 pub(super) use collection::shelf_title;
 pub(super) use collection::ZoomedCover;
 pub(super) use queue::ListeningPanel;
-pub(super) use stage::LyricsStage;
+pub(super) use stage::{KeptLyrics, LyricsStage};
 use self::{artist::*, cards::*, collection::*, queue::*, stage::*, tracks::*};
 pub(super) use tracks::LibraryOrder;
 

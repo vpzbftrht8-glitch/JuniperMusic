@@ -1,5 +1,5 @@
 //! Apple Music playback activity reporting for Replay, Recently Played and recommendations,
-//! as the web player sends it. Adapted from Sulfurite/JuniperMusic@4cc04a3.
+//! as the web player sends it.
 
 use super::*;
 use crate::model::{Repeat, Track};

@@ -161,9 +161,11 @@ impl Catalog {
     }
 
     pub(super) async fn home(&self) -> Result<Vec<Group>, ApiError> {
-        let (recommendations, recent) = tokio::join!(
+        let (recommendations, recent, new) = tokio::join!(
             self.recommendations(),
             self.get::<Envelope>(&["me", "recent", "played"], &[("limit", "10")]),
+            // Extra: the page does not wait long for it, nor fail without it.
+            tokio::time::timeout(Duration::from_secs(6), self.new_releases()),
         );
         let mut groups = recommendations.unwrap_or_default();
         const RECENT: &str = RECENTLY_PLAYED;
@@ -183,10 +185,15 @@ impl Catalog {
         let recent = recent.ok().map(|page| Group::resources(RECENT.into(), page.data, &self.store))
             .filter(|group| !group.tracks.is_empty() || !group.collections.is_empty())
             .or(fallback);
+        let new = new.unwrap_or_default();
         if let Some(recent) = recent {
             groups.insert(0, recent);
         } else if failed && groups.is_empty() {
             return Err(ApiError::Unavailable);
+        }
+        if !new.is_empty() {
+            let after_recent = groups.len().min(1);
+            groups.insert(after_recent, Group { title: NEW_RELEASES.into(), tracks: Vec::new(), collections: new });
         }
         Ok(groups)
     }

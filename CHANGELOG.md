@@ -7,6 +7,23 @@ All notable changes to Juniper Music are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.2.8] - 2026-12-28
+
+### Added
+- A search within playlists and the library's songs.
+- New releases from the artists of your library on the Home page.
+- Artists can be blocked from their page; their songs are then left out of what is up next.
+- A window with the saved TTML files, to remove one or all of them.
+- Songs, albums and playlists can be shared by copying their Apple Music link.
+
+### Changed
+- Search puts the songs you play or keep in your library first.
+- Better picks of songs once the queue ends.
+
+### Fixed
+- Picking a single song from an album or playlist now puts the rest of it up next; your own queue stays.
+- Repeat All goes round the whole album or playlist that was started.
+
 ## [0.2.7] - 2026-12-28
 
 Steadier playback and a lighter large library.

@@ -155,6 +155,8 @@ pub(super) fn ArtistHero(item: Collection, tracks: Vec<Track>) -> Element {
         (CollectionAction::Append, t("Добавить в очередь").to_owned()),
     ];
     let links = catalog || menu_link.is_some();
+    let blocked = player.artist_blocked(&item.name);
+    let blocked_name = item.name.clone();
     rsx! {
         header { class: "artist-hero", "data-portrait": if square { "square" } else { "wide" },
             Cover { art: item.portrait_art.clone().or_else(|| item.art.clone()), motion, pixels: 1600, class: art_class, eager: true }
@@ -181,6 +183,9 @@ pub(super) fn ArtistHero(item: Collection, tracks: Vec<Track>) -> Element {
                         "{favorite.label}"
                     }
                     if info { button { onclick: move |_| ui.update(|p| p.artist_info = true), {t("Об артисте")} } }
+                    button { onclick: move |_| ui.update(|p| p.toggle_blocked(blocked_name.clone())),
+                        if blocked { {t("Разблокировать артиста")} } else { {t("Заблокировать артиста")} }
+                    }
                     if links { hr {} }
                     if catalog {
                         button { onclick: move |_| super::super::search::open(ui, &search), {t("Найти в Apple Music")} }
@@ -274,7 +279,7 @@ pub(super) fn upcoming_release(release: &crate::yandex::Upcoming) -> Element {
     }
 }
 
-pub(super) fn copy_music_link(ui: Ui, url: String) {
+pub(in crate::desktop) fn copy_music_link(ui: Ui, url: String) {
     spawn(async move {
         let copied = tokio::task::spawn_blocking(move || {
             arboard::Clipboard::new().and_then(|mut clipboard| clipboard.set_text(url))
@@ -357,8 +362,8 @@ pub(super) fn ArtistHighlights(
                     p { class: "artist-missing", {t("Нет данных о популярных песнях.")} }
                 } else {
                     div { id: ARTIST_TOP_GRID, class: "artist-top-grid", role: "list", "aria-label": "{top_label}",
-                        for (index, track) in tracks.into_iter().take(ARTIST_TOP_SONGS).enumerate() {
-                            ArtistTopTrack { key: "{index}-{track.id}", track }
+                        for (index, track, top) in tracks.iter().take(ARTIST_TOP_SONGS).cloned().enumerate().map(|(index, track)| (index, track, tracks.clone())) {
+                            ArtistTopTrack { key: "{index}-{track.id}", track, list: top.clone(), position: index }
                         }
                     }
                 }
@@ -376,7 +381,7 @@ pub(super) const ARTIST_TOP_SONGS: usize = 2 * ARTIST_TOP_ROWS;
 pub(super) const ARTIST_TOP_GRID: &str = "artist-top-songs";
 
 #[component]
-pub(super) fn ArtistTopTrack(track: Track) -> Element {
+pub(super) fn ArtistTopTrack(track: Track, list: Vec<Track>, position: usize) -> Element {
     let ui = use_context::<Ui>();
     let menu = super::super::controls::use_menu_scope();
     let _ = ui.playback.read();
@@ -403,7 +408,6 @@ pub(super) fn ArtistTopTrack(track: Track) -> Element {
     } else {
         subtitle
     };
-    let play = track.clone();
     rsx! {
         div { class: "artist-track", role: "listitem", onmousedown: menu.on_context_down(ui), oncontextmenu: menu.on_context(ui), "data-active": active.to_string(),
             button { class: "artist-track-play", disabled: !enabled, "aria-label": "{label} — {track.title}",
@@ -411,7 +415,7 @@ pub(super) fn ArtistTopTrack(track: Track) -> Element {
                     if active && matches!(p.state.status, Playback::Playing | Playback::Paused | Playback::Buffering) {
                         p.toggle();
                     } else {
-                        p.play(play.clone());
+                        p.play_library_from(list.iter(), position);
                     }
                 }),
                 span { class: "artist-track-art",

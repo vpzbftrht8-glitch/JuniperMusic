@@ -129,6 +129,11 @@ impl Player {
             return;
         }
         flow.pending = false;
+        let blocked = &self.settings.blocked_artists;
+        let result = result.map(|mut tracks| {
+            tracks.retain(|track| !crate::model::credits_blocked(blocked, &track.artist));
+            tracks
+        });
         let tracks = match result {
             Ok(tracks) if !tracks.is_empty() => tracks,
             Ok(_) => {
@@ -154,6 +159,8 @@ impl Player {
         if starting {
             self.notice = None;
             self.settings.queue.replace(tracks);
+            // A station has no list to go round.
+            self.settings.queue.set_context(Vec::new());
             self.next(false);
         } else {
             let idle = matches!(self.state.status, Playback::Idle | Playback::Ended)

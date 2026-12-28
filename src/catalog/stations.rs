@@ -23,6 +23,20 @@ impl Catalog {
     ) -> Result<Vec<Track>, ApiError> {
         use crate::model::WaveMode;
         use rand::seq::SliceRandom;
+        // Apple's own station of the song picks far closer to it than charts do.
+        if mode != WaveMode::Library
+            && let Ok(mut similar) = self.similar_tracks(seed).await
+        {
+            if mode == WaveMode::Discovery
+                && let Some(page) = self.cached_page(&ViewQuery::LibrarySongs).await
+            {
+                similar.retain(|track| !page.groups.iter().flat_map(|group| &group.tracks).any(|owned| owned.id == track.id));
+            }
+            similar.retain(|track| track.id != seed.id && !recent.contains(&track.id));
+            if !similar.is_empty() {
+                return Ok(similar);
+            }
+        }
         let library = async {
             if let Some(page) = self.cached_page(&ViewQuery::LibrarySongs).await {
                 Ok(page)
@@ -74,11 +88,26 @@ impl Catalog {
             tracks.retain(|track| !recent.contains(&track.id));
         }
         tracks.shuffle(&mut rand::rng());
-        if mode == WaveMode::Flow && !seed.genre.is_empty() {
+        if !seed.genre.is_empty() {
             tracks.sort_by_key(|track| track.genre != seed.genre && track.artist != seed.artist);
         }
         tracks.truncate(20);
         Ok(tracks)
+    }
+
+    /// Songs of the station Apple Music builds from `seed`.
+    async fn similar_tracks(&self, seed: &Track) -> Result<Vec<Track>, ApiError> {
+        if !seed.in_catalog() {
+            return Err(ApiError::Region);
+        }
+        let store = if valid_store(&seed.store) { seed.store.as_str() } else { self.store.as_str() };
+        let found: Envelope = self.get(&["catalog", store, "songs", &seed.id, "station"], &[]).await?;
+        let station = found.data.first().map(|item| item.id.clone())
+            .filter(|id| crate::radio::Station::valid_id(id))
+            .ok_or(ApiError::Invalid)?;
+        let url = endpoint(&["me", "stations", "next-tracks", &station])?;
+        let page: Envelope = decode(self.request(Method::POST, url, &[("limit", "10")]).await?).await?;
+        Ok(station_songs(page, store))
     }
 
     /// The next songs of a song-sequence station (a personal, artist or genre station), as the

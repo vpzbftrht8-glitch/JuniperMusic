@@ -829,6 +829,7 @@ pub(super) fn CollectionMenu(item: Collection) -> Element {
     let add_to = item.clone();
     let open = item.clone();
     let search = item.name.clone();
+    let link = item.url.clone();
     let target = FavoriteTarget::Collection(Box::new(item.clone()));
     let favorite = target.key().is_some().then(|| player.favorite_control(&target));
     let library = target.library_key().is_some().then(|| player.library_control(&target));
@@ -870,6 +871,9 @@ pub(super) fn CollectionMenu(item: Collection) -> Element {
         if player.has_catalog() {
             hr {}
             button { onclick: move |_| super::search::open(ui, &search), {t("Найти в Apple Music")} }
+        }
+        if let Some(url) = link {
+            button { onclick: move |_| super::pages::copy_music_link(ui, url.clone()), {t("Поделиться (скопировать ссылку)")} }
         }
         if removing_playlist {
             hr {}
@@ -1608,6 +1612,7 @@ pub(super) fn TrackMenu(
             {
                 let track = track.clone();
                 let library = library.clone();
+                let shared = track.url.clone();
                 rsx! {
                     div { key: "{label}", class: "menu-row",
                         if matches!(action, TrackAction::Playlist | TrackAction::Remove(_)) { hr {} }
@@ -1636,6 +1641,9 @@ pub(super) fn TrackMenu(
                             },
                             "{label}"
                             if matches!(action, TrackAction::Queue) { span { class: "menu-key", "Q" } }
+                        }
+                        if matches!(action, TrackAction::Favorite) && let Some(url) = shared.clone() {
+                            button { onclick: move |_| super::pages::copy_music_link(ui, url.clone()), {t("Поделиться (скопировать ссылку)")} }
                         }
                         if matches!(action, TrackAction::Playlist) && let Some(index) = playlist_index {
                             button { class: "playlist-remove", disabled: player.playlists.moving(), onclick: move |_| ui.update(|p| p.remove_playlist_song(index)),
@@ -1729,6 +1737,10 @@ fn run_shortcut(ui: Ui, key: Key, modifiers: Modifiers) -> bool {
         }
         if ui.player.peek().artist_info {
             ui.update(|p| p.artist_info = false);
+            return true;
+        }
+        if ui.player.peek().ttml_manager {
+            ui.update(|p| p.ttml_manager = false);
             return true;
         }
         if ui.player.peek().confirmation.is_some() {

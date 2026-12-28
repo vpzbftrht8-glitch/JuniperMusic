@@ -323,6 +323,8 @@ pub(super) struct Player {
     pub(super) skip_from: Option<u64>,
     last_auto_seek: Option<(u64, Instant)>,
     pub(super) artist_info: bool,
+    /// The window listing the kept TTML files is open.
+    pub(super) ttml_manager: bool,
     /// The lyrics' settings window is open.
     pub(super) lyrics_options: bool,
     /// The cover shown large over the window: its artwork and animation.
@@ -425,6 +427,7 @@ impl Player {
             skip_from: None,
             last_auto_seek: None,
             artist_info: false,
+            ttml_manager: false,
             lyrics_options: false,
             zoomed_cover: None,
             stage_motion: None,
@@ -816,9 +819,10 @@ impl Player {
                 {
                     return;
                 }
-                match result {
+                match result.map(|mut tracks| { self.drop_blocked(&mut tracks); tracks }) {
                     Ok(tracks) if !tracks.is_empty() => {
                         self.settings.queue.replace(tracks);
+                        self.settings.queue.set_context(Vec::new());
                         self.next(false);
                     }
                     Ok(_) => self.notice(t("Волна не нашла подходящих треков.")),
@@ -1772,6 +1776,8 @@ impl Player {
         else {
             return;
         };
+        let mut whole: Vec<Track> = ordered.clone().filter(|track| track.playable()).cloned().collect();
+        self.drop_blocked(&mut whole);
         let shuffle = self.settings.shuffle;
         let start = if shuffle { 0 } else { index + 1 };
         let mut tracks = ordered
@@ -1784,8 +1790,13 @@ impl Player {
             use rand::seq::SliceRandom;
             tracks.shuffle(&mut rand::rng());
         }
+        // A song picked by hand plays even when its artist is blocked.
+        self.drop_blocked(&mut tracks);
         tracks.insert(0, current.clone());
         self.replace_library_queue(tracks);
+        // Repeat All goes round the whole list, the songs before this one too.
+        self.settings.queue.set_context(whole);
+        self.changed();
     }
 
     fn note_source(&mut self, id: Option<String>, tracks: &[Track]) {
@@ -1803,7 +1814,40 @@ impl Player {
         self.next(false);
     }
 
+    /// Leaves out the songs of blocked artists.
+    pub(super) fn drop_blocked(&self, tracks: &mut Vec<Track>) {
+        tracks.retain(|track| !crate::model::credits_blocked(&self.settings.blocked_artists, &track.artist));
+    }
+
+    pub(super) fn artist_blocked(&self, name: &str) -> bool {
+        self.settings.blocked_artists.iter().any(|blocked| blocked.eq_ignore_ascii_case(name))
+    }
+
+    /// Blocks the artist or lets them back. Their songs leave what is up next, though not the
+    /// listener's own queue, and one that is playing gives way.
+    pub(super) fn toggle_blocked(&mut self, name: String) {
+        if self.artist_blocked(&name) {
+            self.settings.blocked_artists.retain(|blocked| !blocked.eq_ignore_ascii_case(&name));
+            self.notice(t("Артист разблокирован."));
+        } else {
+            self.settings.blocked_artists.push(name);
+            let blocked = self.settings.blocked_artists.clone();
+            let out = |track: &Track| crate::model::credits_blocked(&blocked, &track.artist);
+            self.settings.queue.drop_from_rest(out);
+            let playing = self.settings.queue.current.as_ref().is_some_and(out);
+            if playing && matches!(self.state.status, Playback::Playing | Playback::Buffering) {
+                self.next(false);
+            }
+            self.notice(t("Артист заблокирован: его песни будут пропускаться."));
+        }
+        self.changed();
+    }
+
     pub(super) fn replace_queue(&mut self, mut tracks: Vec<Track>, shuffle: bool) {
+        self.drop_blocked(&mut tracks);
+        if tracks.is_empty() {
+            return;
+        }
         self.note_source(self.open_source(), &tracks);
         self.settings.shuffle = shuffle;
         if shuffle {
@@ -1858,7 +1902,11 @@ impl Player {
             return;
         };
         if keep {
-            if let Err(error) = custom::keep(&id, &text) {
+            let name = self.settings.queue.current.iter()
+                .chain(&self.settings.queue.upcoming)
+                .find(|track| track.id == id)
+                .map_or_else(|| id.clone(), |track| format!("{} — {}", track.artist, track.title));
+            if let Err(error) = custom::keep(&id, &text, &name) {
                 crate::journal::warn("lyrics", format!("could not keep the file: {error}"));
                 self.notice(crate::i18n::n_("Не удалось сохранить текст."));
                 return;
@@ -1879,6 +1927,13 @@ impl Player {
             crate::journal::warn("lyrics", format!("could not remove the file: {error}"));
         }
         self.reload_lyrics(id);
+    }
+
+    /// Removes the kept file of each of these songs.
+    pub(super) fn drop_kept_lyrics(&mut self, ids: &[String]) {
+        for id in ids {
+            self.drop_own_lyrics(id);
+        }
     }
 
     pub(super) fn plays_own_lyrics_once(&self, id: &str) -> bool {
@@ -2413,6 +2468,38 @@ mod tests {
         p.receive(Event::Playback(id, State::default()));
         p.receive(Event::Wave(id, WaveMode::Flow, Ok(vec![song("2")])));
         assert_eq!(p.settings.queue.current.unwrap().id, "2");
+    }
+
+    #[test]
+    fn a_picked_song_queues_the_rest_of_its_list_and_repeat_goes_round_all_of_it() {
+        let mut p = signed_in();
+        let album = [song("1"), song("2"), song("3")];
+        p.settings.queue.add([song("9")], false);
+        p.play_library_from(album.iter(), 1);
+        let ids = |p: &Player| p.settings.queue.upcoming.iter().map(|track| track.id.clone()).collect::<Vec<_>>();
+        assert_eq!(p.settings.queue.current.as_ref().unwrap().id, "2");
+        assert_eq!(ids(&p), ["9", "3"], "their own queue stays");
+        p.settings.repeat = Repeat::All;
+        p.next(false);
+        p.next(false);
+        assert!(p.settings.queue.upcoming.is_empty());
+        p.next(false);
+        assert_eq!(p.settings.queue.current.as_ref().unwrap().id, "1");
+        assert_eq!(ids(&p), ["2", "3"]);
+    }
+
+    #[test]
+    fn blocked_artists_leave_what_is_up_next_but_not_a_song_picked_by_hand() {
+        let mut p = signed_in();
+        let by = |id: &str, artist: &str| Track { artist: artist.into(), ..song(id) };
+        let list = [by("1", "A"), by("2", "B"), by("3", "A & B"), by("4", "A")];
+        p.play_library_from(list.iter(), 0);
+        p.toggle_blocked("B".into());
+        let ids = |p: &Player| p.settings.queue.upcoming.iter().map(|track| track.id.clone()).collect::<Vec<_>>();
+        assert_eq!(ids(&p), ["4"]);
+        p.play_library_from(list.iter(), 1);
+        assert_eq!(p.settings.queue.current.as_ref().unwrap().id, "2");
+        assert_eq!(ids(&p), ["4"]);
     }
 
     #[test]

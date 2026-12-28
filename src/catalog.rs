@@ -14,6 +14,7 @@ mod artwork;
 mod favorites;
 mod library;
 mod lyrics;
+mod new_releases;
 mod pages;
 mod playlists;
 mod recovery;
@@ -731,6 +732,7 @@ pub const TOP_RESULT: &str = n_("Лучший результат");
 // compared and cached) and translate them when they are shown.
 pub const RECENTLY_PLAYED: &str = n_("Недавно слушали");
 pub const EDITORIAL: &str = n_("Выбор редакции Apple Music");
+pub const NEW_RELEASES: &str = n_("Новые релизы ваших артистов");
 pub const LATEST_RELEASE: &str = n_("Последний релиз");
 pub const YOU_MIGHT_LIKE: &str = n_("Вам может понравиться");
 /// «Ещё от <artist>»; see `desktop::pages::shelf_title`.

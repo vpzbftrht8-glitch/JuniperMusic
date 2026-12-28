@@ -349,9 +349,43 @@ fn OwnLyricsMenu(id: String, once: bool) -> Element {
     rsx! {
         button { onclick: move |_| choose(keep.clone(), true), {t("Загрузить TTML и сохранить для этой песни")} }
         button { onclick: move |_| choose(play.clone(), false), {t("Загрузить TTML только на это прослушивание")} }
+        button { onclick: move |_| ui.update(|p| p.ttml_manager = true), {t("Сохранённые TTML…")} }
         if own {
             hr {}
             button { onclick: move |_| { let id = id.clone(); ui.update(|p| p.drop_own_lyrics(&id)) }, {t("Убрать свой текст")} }
+        }
+    }
+}
+
+/// The TTML files kept for songs, to remove one or all of them.
+#[component]
+pub(in crate::desktop) fn KeptLyrics() -> Element {
+    let ui = use_context::<Ui>();
+    let _ = ui.structure.read();
+    let mut kept = use_signal(crate::lyrics::custom::list);
+    rsx! {
+        Modal { title: t("Сохранённые TTML").to_owned(), dismiss: move |_| ui.update(|p| p.ttml_manager = false),
+            if kept.read().is_empty() {
+                p { class: "subtle", {t("Здесь пока пусто.")} }
+            } else {
+                div { class: "kept-lyrics",
+                    for (id, name) in kept() {
+                        div { key: "{id}", class: "kept-lyrics-row",
+                            span { title: "{name}", "{name}" }
+                            button { class: "button", onclick: move |_| {
+                                let gone = [id.clone()];
+                                ui.update(|p| p.drop_kept_lyrics(&gone));
+                                kept.set(crate::lyrics::custom::list());
+                            }, {t("Удалить")} }
+                        }
+                    }
+                }
+                button { class: "button", onclick: move |_| {
+                    let all: Vec<String> = kept.peek().iter().map(|(id, _)| id.clone()).collect();
+                    ui.update(|p| p.drop_kept_lyrics(&all));
+                    kept.set(crate::lyrics::custom::list());
+                }, {t("Удалить все")} }
+            }
         }
     }
 }
