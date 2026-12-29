@@ -255,6 +255,19 @@ fn GeneralSettings() -> Element {
             Switch { label: t("Выход из приложения"), hint: t("Спрашивать перед закрытием окна."),
                 checked: player.settings.confirm_exit, change: move |checked| ui.settings(|s| s.confirm_exit = checked) }
         }
+        if !player.settings.blocked_artists.is_empty() {
+            Group { title: t("Заблокированные артисты"),
+                for artist in player.settings.blocked_artists.iter().cloned() {
+                    div { key: "{artist.id}-{artist.name}", class: "kept-lyrics-row",
+                        span { "{artist.name}" }
+                        button { class: "button",
+                            onclick: move |_| ui.update(|p| p.toggle_blocked(artist.id.clone(), artist.name.clone())),
+                            {t("Разблокировать артиста")}
+                        }
+                    }
+                }
+            }
+        }
         Group { title: t("Мини-плеер"),
             Switch { label: t("Поверх других окон"), hint: t("Мини-плеер не прячется за другими окнами."),
                 checked: player.settings.mini_on_top, change: move |checked| ui.settings(|s| s.mini_on_top = checked) }

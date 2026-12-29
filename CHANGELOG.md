@@ -7,6 +7,29 @@ All notable changes to Juniper Music are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.2.9] - 2026-12-29
+
+### Added
+
+- A list of blocked artists in the settings, with a button to unblock them.
+- A click on the song's length under the progress bar shows the time left.
+
+### Changed
+
+- Home loads sooner; new releases appear a moment later.
+- Search is faster and picks the top result, artists and albums better.
+- A click on a lyric line starts just before it.
+- Blocking artists is more exact.
+- The window of saved TTML files shows song titles, also for files saved earlier.
+- Saving your own TTML lyrics is safer, and incomplete files are refused.
+
+### Fixed
+
+- Generated playlist covers keep their colours in every theme.
+- Autoplay no longer waits long when Apple Music is slow to answer with recommendations.
+- Songs in a filtered list can no longer be reordered by accident.
+- The full screen lyrics no longer show a rectangle behind the next song.
+
 ## [0.2.8] - 2026-12-28
 
 ### Added

@@ -325,6 +325,8 @@ pub(super) struct Player {
     pub(super) artist_info: bool,
     /// The window listing the kept TTML files is open.
     pub(super) ttml_manager: bool,
+    /// Counts the times names of kept files were found, for the window that lists them.
+    pub(super) lyric_names: u32,
     /// The lyrics' settings window is open.
     pub(super) lyrics_options: bool,
     /// The cover shown large over the window: its artwork and animation.
@@ -428,6 +430,7 @@ impl Player {
             last_auto_seek: None,
             artist_info: false,
             ttml_manager: false,
+            lyric_names: 0,
             lyrics_options: false,
             zoomed_cover: None,
             stage_motion: None,
@@ -800,6 +803,10 @@ impl Player {
                         self.notice(library_error(error));
                     }
                 }
+            }
+            Event::LyricNames => {
+                self.lyric_names += 1;
+                self.changed();
             }
             Event::LibraryIds(ids) => {
                 let pending = &self.library_pending;
@@ -1816,23 +1823,23 @@ impl Player {
 
     /// Leaves out the songs of blocked artists.
     pub(super) fn drop_blocked(&self, tracks: &mut Vec<Track>) {
-        tracks.retain(|track| !crate::model::credits_blocked(&self.settings.blocked_artists, &track.artist));
+        tracks.retain(|track| !crate::model::track_blocked(&self.settings.blocked_artists, track));
     }
 
-    pub(super) fn artist_blocked(&self, name: &str) -> bool {
-        self.settings.blocked_artists.iter().any(|blocked| blocked.eq_ignore_ascii_case(name))
+    pub(super) fn artist_blocked(&self, id: &str, name: &str) -> bool {
+        self.settings.blocked_artists.iter().any(|blocked| blocked.is(id, name))
     }
 
     /// Blocks the artist or lets them back. Their songs leave what is up next, though not the
     /// listener's own queue, and one that is playing gives way.
-    pub(super) fn toggle_blocked(&mut self, name: String) {
-        if self.artist_blocked(&name) {
-            self.settings.blocked_artists.retain(|blocked| !blocked.eq_ignore_ascii_case(&name));
+    pub(super) fn toggle_blocked(&mut self, id: String, name: String) {
+        if self.artist_blocked(&id, &name) {
+            self.settings.blocked_artists.retain(|blocked| !blocked.is(&id, &name));
             self.notice(t("Артист разблокирован."));
         } else {
-            self.settings.blocked_artists.push(name);
+            self.settings.blocked_artists.push(crate::model::BlockedArtist { name, id });
             let blocked = self.settings.blocked_artists.clone();
-            let out = |track: &Track| crate::model::credits_blocked(&blocked, &track.artist);
+            let out = |track: &Track| crate::model::track_blocked(&blocked, track);
             self.settings.queue.drop_from_rest(out);
             let playing = self.settings.queue.current.as_ref().is_some_and(out);
             if playing && matches!(self.state.status, Playback::Playing | Playback::Buffering) {
@@ -1902,11 +1909,12 @@ impl Player {
             return;
         };
         if keep {
-            let name = self.settings.queue.current.iter()
+            let song = self.settings.queue.current.iter()
                 .chain(&self.settings.queue.upcoming)
-                .find(|track| track.id == id)
-                .map_or_else(|| id.clone(), |track| format!("{} — {}", track.artist, track.title));
-            if let Err(error) = custom::keep(&id, &text, &name) {
+                .find(|track| track.id == id);
+            let store = song.map_or_else(String::new, |track| track.store.clone());
+            let name = song.map_or_else(String::new, |track| format!("{} — {}", track.artist, track.title));
+            if let Err(error) = custom::keep(&store, &id, &text, &name) {
                 crate::journal::warn("lyrics", format!("could not keep the file: {error}"));
                 self.notice(crate::i18n::n_("Не удалось сохранить текст."));
                 return;
@@ -1919,20 +1927,28 @@ impl Player {
     }
 
     /// Back to the services' lyrics for the song `id`.
-    pub(super) fn drop_own_lyrics(&mut self, id: &str) {
+    pub(super) fn drop_own_lyrics(&mut self, store: &str, id: &str) {
         self.one_play_lyrics = None;
-        if crate::lyrics::custom::is_kept(id)
-            && let Err(error) = crate::lyrics::custom::forget(id)
-        {
+        if let Err(error) = crate::lyrics::custom::forget_song(store, id) {
             crate::journal::warn("lyrics", format!("could not remove the file: {error}"));
         }
         self.reload_lyrics(id);
     }
 
-    /// Removes the kept file of each of these songs.
-    pub(super) fn drop_kept_lyrics(&mut self, ids: &[String]) {
-        for id in ids {
-            self.drop_own_lyrics(id);
+    /// Removes these kept files.
+    pub(super) fn drop_kept_lyrics(&mut self, keys: &[String]) {
+        for key in keys {
+            if let Err(error) = crate::lyrics::custom::forget(key) {
+                crate::journal::warn("lyrics", format!("could not remove the file: {error}"));
+            }
+            self.reload_lyrics(crate::lyrics::custom::id_of(key));
+        }
+    }
+
+    /// Asks Apple Music what the songs of these kept files are called.
+    pub(super) fn name_kept_lyrics(&mut self, keys: Vec<String>) {
+        if !keys.is_empty() {
+            self.send(Command::LyricNames(keys));
         }
     }
 
@@ -2494,7 +2510,7 @@ mod tests {
         let by = |id: &str, artist: &str| Track { artist: artist.into(), ..song(id) };
         let list = [by("1", "A"), by("2", "B"), by("3", "A & B"), by("4", "A")];
         p.play_library_from(list.iter(), 0);
-        p.toggle_blocked("B".into());
+        p.toggle_blocked(String::new(), "B".into());
         let ids = |p: &Player| p.settings.queue.upcoming.iter().map(|track| track.id.clone()).collect::<Vec<_>>();
         assert_eq!(ids(&p), ["4"]);
         p.play_library_from(list.iter(), 1);

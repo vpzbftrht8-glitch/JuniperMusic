@@ -131,7 +131,7 @@ impl Player {
         flow.pending = false;
         let blocked = &self.settings.blocked_artists;
         let result = result.map(|mut tracks| {
-            tracks.retain(|track| !crate::model::credits_blocked(blocked, &track.artist));
+            tracks.retain(|track| !crate::model::track_blocked(blocked, track));
             tracks
         });
         let tracks = match result {

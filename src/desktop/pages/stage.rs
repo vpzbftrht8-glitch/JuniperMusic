@@ -282,7 +282,7 @@ pub(super) fn LyricsPanel(#[props(default)] stage: bool) -> Element {
                 // In the side panel only: full screen keeps its three buttons.
                 if let Some(track) = track.as_ref() {
                     ContextMenu { label: t("Свой текст TTML"), icon: "pencil", class: "lyrics-file",
-                        OwnLyricsMenu { id: track.id.clone(), once: player.plays_own_lyrics_once(&track.id) }
+                        OwnLyricsMenu { store: track.store.clone(), id: track.id.clone(), once: player.plays_own_lyrics_once(&track.id) }
                     }
                 }
                 if player.settings.extensions.lyric_stage {
@@ -331,9 +331,9 @@ pub(super) fn LyricsPanel(#[props(default)] stage: bool) -> Element {
 }
 
 #[component]
-fn OwnLyricsMenu(id: String, once: bool) -> Element {
+fn OwnLyricsMenu(store: String, id: String, once: bool) -> Element {
     let ui = use_context::<Ui>();
-    let own = once || crate::lyrics::custom::is_kept(&id);
+    let own = once || crate::lyrics::custom::is_kept(&store, &id);
     let choose = move |id: String, keep: bool| {
         let owner = own_window_handle();
         // The menu is gone by the time the file is chosen: the task must outlive it.
@@ -352,7 +352,7 @@ fn OwnLyricsMenu(id: String, once: bool) -> Element {
         button { onclick: move |_| ui.update(|p| p.ttml_manager = true), {t("Сохранённые TTML…")} }
         if own {
             hr {}
-            button { onclick: move |_| { let id = id.clone(); ui.update(|p| p.drop_own_lyrics(&id)) }, {t("Убрать свой текст")} }
+            button { onclick: move |_| { let id = id.clone(); let store = store.clone(); ui.update(|p| p.drop_own_lyrics(&store, &id)) }, {t("Убрать свой текст")} }
         }
     }
 }
@@ -363,6 +363,15 @@ pub(in crate::desktop) fn KeptLyrics() -> Element {
     let ui = use_context::<Ui>();
     let _ = ui.structure.read();
     let mut kept = use_signal(crate::lyrics::custom::list);
+    let found = ui.player.peek().lyric_names;
+    use_effect(use_reactive((&found,), move |_| kept.set(crate::lyrics::custom::list())));
+    use_hook(move || {
+        let unnamed: Vec<String> = kept.peek().iter()
+            .filter(|(_, name)| name.is_empty()).map(|(key, _)| key.clone()).collect();
+        dioxus::core::spawn_forever(async move {
+            ui.update(|p| p.name_kept_lyrics(unnamed));
+        });
+    });
     rsx! {
         Modal { title: t("Сохранённые TTML").to_owned(), dismiss: move |_| ui.update(|p| p.ttml_manager = false),
             if kept.read().is_empty() {
@@ -371,7 +380,10 @@ pub(in crate::desktop) fn KeptLyrics() -> Element {
                 div { class: "kept-lyrics",
                     for (id, name) in kept() {
                         div { key: "{id}", class: "kept-lyrics-row",
-                            span { title: "{name}", "{name}" }
+                            div { class: "kept-lyrics-song",
+                                if !name.is_empty() { span { title: "{name}", "{name}" } }
+                                small { class: "subtle", {crate::lyrics::custom::id_of(&id)} }
+                            }
                             button { class: "button", onclick: move |_| {
                                 let gone = [id.clone()];
                                 ui.update(|p| p.drop_kept_lyrics(&gone));

@@ -599,6 +599,9 @@ impl Resource {
                 .map(|date| date.unix_timestamp()),
             in_favorites: attributes.in_favorites,
             play_count: attributes.play_count,
+            artist_ids: self.relationships.get("artists").into_iter().flat_map(|group| &group.data)
+                .filter(|artist| artist.kind == "artists" && !artist.id.is_empty())
+                .map(|artist| artist.id.clone()).collect(),
         })
     }
 
@@ -746,6 +749,9 @@ pub struct Catalog {
     language: Option<String>,
     languages: Vec<String>,
     pages: Mutex<HashMap<ViewQuery, (Instant, Arc<Page>)>>,
+    releases: tokio::sync::Mutex<new_releases::Releases>,
+    /// Set once the library has been asked for on behalf of the search.
+    library_warming: std::sync::atomic::AtomicBool,
     playlist_load: tokio::sync::Mutex<()>,
     // Keep an append or another edit from racing a read/modify/write of a playlist.
     playlist_write: tokio::sync::Mutex<()>,

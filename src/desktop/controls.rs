@@ -1470,6 +1470,7 @@ fn SleepMenu() -> Element {
 pub(super) fn NowProgress() -> Element {
     let ui = use_context::<Ui>();
     let _ = ui.playback.read();
+    let _ = ui.structure.read();
     let player = ui.player.peek();
     let available = player.playable();
     let duration = player.duration();
@@ -1502,7 +1503,10 @@ pub(super) fn NowProgress() -> Element {
         div { class: "now-progress", style: "--progress:{progress:.4}%",
             div { class: "now-times", "aria-hidden": "true",
                 time { "{time_text(position)}" }
-                time { "{time_text(duration)}" }
+                time { class: "now-end",
+                    onclick: move |_| ui.settings(|s| s.show_time_left = !s.show_time_left),
+                    if player.settings.show_time_left { "-{time_text(duration.saturating_sub(position))}" } else { "{time_text(duration)}" }
+                }
             }
             Slider {
                 min: 0.0, max: duration as f64, step: 100.0, value: position as f64,

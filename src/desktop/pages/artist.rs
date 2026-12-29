@@ -155,7 +155,8 @@ pub(super) fn ArtistHero(item: Collection, tracks: Vec<Track>) -> Element {
         (CollectionAction::Append, t("Добавить в очередь").to_owned()),
     ];
     let links = catalog || menu_link.is_some();
-    let blocked = player.artist_blocked(&item.name);
+    let blocked_id = if item.kind == "artists" { item.id.clone() } else { item.artist_id.clone().unwrap_or_default() };
+    let blocked = player.artist_blocked(&blocked_id, &item.name);
     let blocked_name = item.name.clone();
     rsx! {
         header { class: "artist-hero", "data-portrait": if square { "square" } else { "wide" },
@@ -183,7 +184,7 @@ pub(super) fn ArtistHero(item: Collection, tracks: Vec<Track>) -> Element {
                         "{favorite.label}"
                     }
                     if info { button { onclick: move |_| ui.update(|p| p.artist_info = true), {t("Об артисте")} } }
-                    button { onclick: move |_| ui.update(|p| p.toggle_blocked(blocked_name.clone())),
+                    button { onclick: move |_| ui.update(|p| p.toggle_blocked(blocked_id.clone(), blocked_name.clone())),
                         if blocked { {t("Разблокировать артиста")} } else { {t("Заблокировать артиста")} }
                     }
                     if links { hr {} }

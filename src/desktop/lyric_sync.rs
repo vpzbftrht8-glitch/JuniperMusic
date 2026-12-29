@@ -493,7 +493,8 @@ fn LyricLine(
         };
     };
     let line = &lyrics.lines()[line_index];
-    let seek = entry.start.saturating_add_signed(options.offset.saturating_neg());
+    // A touch before the line, so that its first sound is not cut.
+    let seek = entry.start.saturating_add_signed(options.offset.saturating_neg()).saturating_sub(100);
     let class = if active {
         "lyric-line active"
     } else {

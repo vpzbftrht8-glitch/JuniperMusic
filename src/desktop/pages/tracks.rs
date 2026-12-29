@@ -170,7 +170,7 @@ pub(super) fn Tracks(
                     show_credit: album_artist.as_ref().is_some_and(|artist| {
                         !track.artist.trim().is_empty() && track.artist.trim() != artist.trim()
                     }),
-                    library_order: library_order.clone(),
+                    library_order: library_order.clone(), filtering: !words.is_empty(),
                     playlist: playlist && !table,
                 }
             }
@@ -219,6 +219,7 @@ pub(super) fn TrackRow(
     show_credit: bool,
     library_order: Option<LibraryOrder>,
     playlist: bool,
+    #[props(default)] filtering: bool,
 ) -> Element {
     let ui = use_context::<Ui>();
     let menu = super::super::controls::use_menu_scope();
@@ -258,7 +259,7 @@ pub(super) fn TrackRow(
     let menu_order = library_order.clone();
     let editable = playlist && player.view == View::Collection
         && player.page.as_ref().and_then(|p| p.as_ref().ok()).and_then(|page| page.collection.as_ref()).is_some_and(|item| item.can_edit);
-    let draggable = editable && !player.playlists.busy();
+    let draggable = editable && !filtering && !player.playlists.busy();
     let marker = use_memo(move || playlist.then(|| drag::marker(index)).flatten());
     let mut context = menu.on_context_down(ui);
     rsx! {

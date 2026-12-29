@@ -7,6 +7,7 @@ use rustc_hash::FxHashMap;
 
 use crate::image_cache::{ImageTextures, Uploads};
 use std::{
+    panic::{AssertUnwindSafe, catch_unwind},
     sync::{Arc, atomic::{self, AtomicBool, AtomicU64}},
     time::{Duration, Instant},
 };
@@ -228,6 +229,11 @@ impl VelloWindowRenderer {
 impl VelloWindowRenderer {
     /// Sets up the GPU for the window. `false` leaves the renderer suspended.
     fn try_resume(&mut self, window_handle: Arc<dyn WindowHandle>, width: u32, height: u32) -> bool {
+        // Vello and wgpu panic rather than report when the machine is out of memory.
+        catch_unwind(AssertUnwindSafe(|| self.set_up(window_handle, width, height))).unwrap_or(false)
+    }
+
+    fn set_up(&mut self, window_handle: Arc<dyn WindowHandle>, width: u32, height: u32) -> bool {
         self.window_handle = Some(window_handle.clone());
         self.size = (width, height);
         // Create wgpu_context::SurfaceRenderer
@@ -394,6 +400,18 @@ impl WindowRenderer for VelloWindowRenderer {
     }
 
     fn render<F: FnOnce(&mut Self::ScenePainter<'_>)>(&mut self, draw_fn: F) {
+        if catch_unwind(AssertUnwindSafe(|| self.draw_frame(draw_fn))).is_err() {
+            // The frame left its state half written, and the device may be gone with it.
+            self.lost.store(true, atomic::Ordering::Relaxed);
+            self.scene = VelloScene::new();
+            self.splitter = Splitter::default();
+            self.failed("the renderer panicked");
+        }
+    }
+}
+
+impl VelloWindowRenderer {
+    fn draw_frame<F: FnOnce(&mut <Self as WindowRenderer>::ScenePainter<'_>)>(&mut self, draw_fn: F) {
         let render_start = self.frame_probe.as_ref().map(|_| Instant::now());
         self.maintain();
         let RenderState::Active(state) = &mut self.render_state else {

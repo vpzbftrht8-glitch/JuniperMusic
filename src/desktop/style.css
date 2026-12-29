@@ -331,6 +331,8 @@ button.now-title:hover { text-decoration: underline; }
     pointer-events: none; opacity: 0;
 }
 .now-progress:focus-within .now-times, .now-progress:hover .now-times { opacity: 1; }
+/* A click switches between the length and the time left, without saying so by the pointer. */
+.now-times .now-end { pointer-events: auto; cursor: default; }
 time { font-variant-numeric: tabular-nums; }
 .now-times time {
     padding: 0 4px; border-radius: 4px; color: var(--muted); font-size: 9.5px; line-height: 13px;
@@ -875,8 +877,6 @@ time { font-variant-numeric: tabular-nums; }
 .lyrics-stage-next-strip {
     grid-area: 2 / 2; position: relative; z-index: 1; align-self: end; min-width: 0;
     display: flex; align-items: center; height: 78px; padding-inline: 26px var(--stage-gutter);
-    backdrop-filter: blur(14px);
-    background: linear-gradient(180deg, transparent, #0000001f);
 }
 .lyrics-stage-next {
     position: relative; min-width: 0; max-width: min(100%, 380px);
@@ -1048,4 +1048,6 @@ select, input:not([type="range"], [type="checkbox"], [type="search"]) {
 .track-filter { max-width: 360px; margin: 0 0 10px; }
 .kept-lyrics { display: flex; flex-direction: column; gap: 8px; max-height: 320px; overflow-y: auto; margin-bottom: 12px; }
 .kept-lyrics-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.kept-lyrics-row span { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.kept-lyrics-row > :is(span, .kept-lyrics-song) { flex: 1; min-width: 0; }
+.kept-lyrics-row span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.kept-lyrics-song { display: flex; flex-direction: column; }

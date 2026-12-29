@@ -25,7 +25,8 @@ impl Catalog {
         use rand::seq::SliceRandom;
         // Apple's own station of the song picks far closer to it than charts do.
         if mode != WaveMode::Library
-            && let Ok(mut similar) = self.similar_tracks(seed).await
+            && let Ok(Ok(mut similar)) =
+                tokio::time::timeout(Duration::from_secs(5), self.similar_tracks(seed)).await
         {
             if mode == WaveMode::Discovery
                 && let Some(page) = self.cached_page(&ViewQuery::LibrarySongs).await

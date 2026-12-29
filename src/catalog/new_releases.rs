@@ -9,8 +9,57 @@ const PER_REQUEST: usize = 25;
 const MAX_ARTISTS: usize = 150;
 const SHOWN: usize = 20;
 
+/// How long the releases found are shown before Apple Music is asked again.
+const FRESH: Duration = Duration::from_secs(3600);
+
+#[derive(Default)]
+pub(super) struct Releases {
+    asked: Option<Instant>,
+    albums: Vec<Collection>,
+}
+
 impl Catalog {
-    pub(super) async fn new_releases(&self) -> Vec<Collection> {
+    /// The releases to show at once: the ones found earlier, or those of the last Home page.
+    pub(super) async fn known_releases(&self) -> Vec<Collection> {
+        if let Ok(found) = self.releases.try_lock()
+            && !found.albums.is_empty()
+        {
+            return found.albums.clone();
+        }
+        self.cached_page(&ViewQuery::ForYou).await
+            .and_then(|page| page.groups.iter().find(|group| group.title == NEW_RELEASES)
+                .map(|group| group.collections.clone()))
+            .unwrap_or_default()
+    }
+
+    /// Looks for new releases once Home is on screen, and gives the page with them if they
+    /// differ from what it showed.
+    pub(crate) async fn home_with_releases(&self, shown: &Arc<Page>) -> Option<Arc<Page>> {
+        let albums = {
+            let mut found = self.releases.lock().await;
+            if found.asked.is_none_or(|asked| asked.elapsed() >= FRESH) {
+                found.asked = Some(Instant::now());
+                let new = tokio::time::timeout(Duration::from_secs(30), self.new_releases()).await;
+                if let Ok(new) = new && !new.is_empty() {
+                    found.albums = new;
+                }
+            }
+            found.albums.clone()
+        };
+        let index = shown.groups.iter().position(|group| group.title == NEW_RELEASES)?;
+        if albums.is_empty() || shown.groups[index].collections == albums {
+            return None;
+        }
+        // A newer Home page must not be replaced by this older one.
+        if !self.cached_page(&ViewQuery::ForYou).await.is_some_and(|page| Arc::ptr_eq(&page, shown)) {
+            return None;
+        }
+        let mut page = (**shown).clone();
+        page.groups[index].collections = albums;
+        Some(self.publish_page(ViewQuery::ForYou, Arc::new(page)))
+    }
+
+    async fn new_releases(&self) -> Vec<Collection> {
         use rand::seq::SliceRandom;
         let path = ["me", "library", "artists"];
         let Ok(artists) = self.paged(&path, &[("limit", "100"), ("include", "catalog")]).await else {

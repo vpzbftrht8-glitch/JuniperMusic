@@ -617,6 +617,8 @@ mod tests {
             language: None,
             languages: vec![],
             pages: Mutex::default(),
+            releases: Default::default(),
+            library_warming: Default::default(),
             playlist_load: tokio::sync::Mutex::default(),
             playlist_write: tokio::sync::Mutex::default(),
             library_cache: dir.join("old-songs.json"),

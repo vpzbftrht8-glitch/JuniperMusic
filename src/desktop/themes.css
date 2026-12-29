@@ -139,7 +139,8 @@
     --glass-filter: blur(22px) saturate(180%);
 }
 /* Artwork placeholders a step darker than the light page, as on the dark schemes. */
-#juniper:not([data-palette="default"]) :is(.music-card .cover, .track-row .cover, .album-art) { background: var(--cover-placeholder, var(--raised)); }
+/* Generated playlist covers keep their own gradient: this shorthand would erase it. */
+#juniper:not([data-palette="default"]) :is(.music-card .cover, .track-row .cover, .album-art):not(.playlist-art, .playlist-empty, .playlist-favorites) { background: var(--cover-placeholder, var(--raised)); }
 /* nord-light's #5E81AC sidebar carries its #ECEFF4 text at AA a shade darker. */
 #juniper[data-palette="nord-dark"][data-theme="light"] { --rail: color-mix(in srgb, var(--spice-sidebar) 75%, var(--spice-text)); }
 @media (prefers-color-scheme: light) {
@@ -471,7 +472,7 @@
 #juniper:is([data-palette="sleek-cherry"], [data-palette="sleek-deep"]) .tabs button[aria-pressed="true"] { background: var(--spice-button-active); color: var(--spice-main); }
 /* Sleek sets its cards on main-secondary; Juniper's cards are bare artwork that lines up with
    the shelf titles and the one-row strips, so only the artwork takes the card colour. */
-#juniper:is([data-palette="sleek-cherry"], [data-palette="sleek-deep"]) .music-card .cover { background: var(--spice-main-secondary); }
+#juniper:is([data-palette="sleek-cherry"], [data-palette="sleek-deep"]) .music-card .cover:not(.playlist-art, .playlist-empty, .playlist-favorites) { background: var(--spice-main-secondary); }
 /* Track rows: subtext titles that turn to text on hover, the playing row in the button colour. */
 #juniper:is([data-palette="sleek-cherry"], [data-palette="sleek-deep"]) .track-row .track-title { color: var(--spice-subtext); }
 #juniper:is([data-palette="sleek-cherry"], [data-palette="sleek-deep"]) .track-row:is(:hover, :focus-within) {

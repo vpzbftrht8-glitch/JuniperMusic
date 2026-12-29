@@ -35,6 +35,9 @@ pub struct Track {
     /// A Listen Together suggestion, not a user-queued copy of the same song.
     #[serde(skip)]
     pub room_hint: bool,
+    /// Catalog ids of the credited artists, where Apple Music names them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub artist_ids: Vec<String>,
     /// Waiting in the listener's own queue, which plays before the rest of what is up next.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub queued: bool,
@@ -334,16 +337,67 @@ impl Queue {
     }
 }
 
-/// Whether `credit`, the artists a song or album is by, names one of the `blocked`.
-pub fn credits_blocked(blocked: &[String], credit: &str) -> bool {
+/// An artist whose songs are left out. Settings kept before 0.2.9 hold the name alone.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct BlockedArtist {
+    pub name: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub id: String,
+}
+
+impl<'de> Deserialize<'de> for BlockedArtist {
+    fn deserialize<D: serde::Deserializer<'de>>(source: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Saved {
+            Name(String),
+            Artist {
+                name: String,
+                #[serde(default)]
+                id: String,
+            },
+        }
+        Ok(match Saved::deserialize(source)? {
+            Saved::Name(name) => Self { name, id: String::new() },
+            Saved::Artist { name, id } => Self { name, id },
+        })
+    }
+}
+
+impl BlockedArtist {
+    /// Whether this is the artist with `id`, or called `name` where an id is missing.
+    pub fn is(&self, id: &str, name: &str) -> bool {
+        if !self.id.is_empty() && !id.is_empty() {
+            return self.id == id;
+        }
+        self.name.to_lowercase() == name.to_lowercase()
+    }
+}
+
+/// Whether the song is by one of the `blocked`: by id when both sides have it, so that two
+/// artists of one name are told apart, else by a whole name in the credit.
+pub fn track_blocked(blocked: &[BlockedArtist], track: &Track) -> bool {
     if blocked.is_empty() {
         return false;
     }
-    let credit = credit.to_lowercase();
-    blocked.iter().map(|name| name.to_lowercase()).any(|name| {
-        credit == name
-            || credit.replace(" feat. ", ", ").replace(" & ", ", ").split(", ").any(|part| part == name)
+    let credit = track.artist.to_lowercase();
+    blocked.iter().any(|artist| {
+        if !artist.id.is_empty() && !track.artist_ids.is_empty() {
+            return track.artist_ids.contains(&artist.id);
+        }
+        credits(&credit, &artist.name.to_lowercase())
     })
+}
+
+/// Whether `name` stands in `credit` as one whole artist. Names may hold commas themselves.
+fn credits(credit: &str, name: &str) -> bool {
+    const BETWEEN: [&str; 5] = [", ", " & ", " feat. ", " ft. ", " featuring "];
+    !name.is_empty()
+        && credit.match_indices(name).any(|(at, _)| {
+            let (before, after) = (&credit[..at], &credit[at + name.len()..]);
+            (before.is_empty() || BETWEEN.iter().any(|mark| before.ends_with(mark)))
+                && (after.is_empty() || BETWEEN.iter().any(|mark| after.starts_with(mark)))
+        })
 }
 
 /// What an export file says it is, so another JSON file is not read as one.
@@ -1045,8 +1099,10 @@ pub struct Settings {
     pub spicy_lyrics: crate::lyrics::SpicyMode,
     /// Tell Apple Music what was listened to (Replay, Recently Played, recommendations).
     pub apple_play_activity: bool,
+    /// The time on the right of the progress bar counts down to the end.
+    pub show_time_left: bool,
     /// Artists whose songs the queue leaves out, by name.
-    pub blocked_artists: Vec<String>,
+    pub blocked_artists: Vec<BlockedArtist>,
     pub discord_enabled: bool,
     pub discord_id: String,
     pub window: [f32; 2],
@@ -1116,6 +1172,7 @@ impl Default for Settings {
             queue: Queue::default(),
             favorites_playlist: String::new(),
             apple_play_activity: true,
+            show_time_left: false,
             blocked_artists: Vec::new(),
             recent_searches: vec![],
             hotkeys: std::collections::BTreeMap::new(),
@@ -1768,14 +1825,19 @@ mod tests {
 
 #[cfg(test)]
 mod blocked_tests {
-    use super::credits_blocked;
+    use super::{BlockedArtist, Track, track_blocked};
 
     #[test]
-    fn a_blocked_artist_is_found_among_a_songs_artists() {
-        let blocked = vec!["Black Country, New Road".to_owned(), "Sia".to_owned()];
-        assert!(credits_blocked(&blocked, "Black Country, New Road"));
-        assert!(credits_blocked(&blocked, "Someone & sia"));
-        assert!(!credits_blocked(&blocked, "Siam"));
-        assert!(!credits_blocked(&[], "Sia"));
+    fn a_blocked_artist_is_told_by_id_or_by_a_whole_name() {
+        let blocked: Vec<BlockedArtist> = serde_json::from_str(
+            r#"["Black Country, New Road", {"name": "Sia", "id": "7"}]"#).unwrap();
+        let by = |artist: &str, ids: &[&str]| Track {
+            artist: artist.into(), artist_ids: ids.iter().map(|id| (*id).into()).collect(), ..Track::default()
+        };
+        assert!(track_blocked(&blocked, &by("Black Country, New Road & X", &[])));
+        assert!(track_blocked(&blocked, &by("Someone feat. SIA", &[])));
+        assert!(!track_blocked(&blocked, &by("Siam", &[])));
+        assert!(track_blocked(&blocked, &by("Other spelling", &["7"])));
+        assert!(!track_blocked(&blocked, &by("Sia", &["8"])), "another artist of the same name");
     }
 }

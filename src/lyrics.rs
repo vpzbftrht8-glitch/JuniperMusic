@@ -201,7 +201,7 @@ pub async fn fetch(
     catalog: Option<&Catalog>,
     mode: SpicyMode,
 ) -> Result<Lyrics, LyricsError> {
-    if let Some(own) = custom::kept(&track.id) {
+    if let Some(own) = custom::kept(&track.store, &track.id) {
         return Ok(own);
     }
     let apple = async {

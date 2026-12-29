@@ -62,6 +62,8 @@ pub enum Event {
     /// A finished library change: the requested key, whether it was added, and the catalog item changed.
     Library(catalog::FavoriteKey, bool, Result<catalog::FavoriteKey, ApiError>),
     LibraryIds(std::collections::HashSet<catalog::FavoriteKey>),
+    /// Names of kept TTML files were written.
+    LyricNames,
     Lyrics(u64, Result<Arc<Lyrics>, LyricsError>),
     CoverTone(String, Option<[u8; 3]>),
     Notice(&'static str),
@@ -134,6 +136,8 @@ pub enum Command {
     Library(catalog::FavoriteTarget, bool),
     /// Every song, album and playlist in the Apple Music library.
     LibraryIds,
+    /// Keys of kept TTML files whose songs have no name yet.
+    LyricNames(Vec<String>),
     Playlists(u64),
     RecoverablePlaylists(u64),
     RestorePlaylist(u64, Box<catalog::Collection>),
@@ -459,6 +463,7 @@ impl Actor {
             | Command::FavoriteIds(_)
             | Command::Favorite(..)
             | Command::LibraryIds
+            | Command::LyricNames(_)
             | Command::PlayActivity(_)
             | Command::Library(..) => self.catalog_command(command),
         }
@@ -745,6 +750,12 @@ impl Actor {
                     }
                     let result = catalog.page(query.clone()).await;
                     events.send(Event::Page(id, result.clone()));
+                    if query == ViewQuery::ForYou
+                        && let Ok(shown) = &result
+                        && let Some(updated) = catalog.home_with_releases(shown).await
+                    {
+                        events.send(Event::Page(id, Ok(updated)));
+                    }
                     if let Ok(page) = result
                         && let Some(updated) = catalog.fill_library_artwork(query, &page).await
                     {
@@ -977,6 +988,17 @@ impl Actor {
             Command::PlayActivity(records) => {
                 self.play_activity_queue.push(records);
                 self.flush_play_activity();
+            }
+            Command::LyricNames(keys) => {
+                if let Some(catalog) = self.catalog.clone() {
+                    let events = self.events.clone();
+                    tokio::spawn(async move {
+                        let found = catalog.song_names(&keys).await;
+                        if !found.is_empty() && crate::lyrics::custom::set_names(&found).is_ok() {
+                            events.send(Event::LyricNames);
+                        }
+                    });
+                }
             }
             Command::LibraryIds => {
                 abort(&mut self.library_index);
