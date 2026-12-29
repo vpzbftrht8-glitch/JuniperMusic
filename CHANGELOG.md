@@ -12,6 +12,7 @@ All notable changes to Juniper Music are listed here. The format follows
 ### Added
 
 - A list of blocked artists in the settings, with a button to unblock them.
+- Discord status shows a cover for uploaded songs too, when the album is found publicly.
 - A click on the song's length under the progress bar shows the time left.
 
 ### Changed

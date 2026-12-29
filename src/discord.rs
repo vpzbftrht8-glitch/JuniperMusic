@@ -9,6 +9,9 @@ use crate::model::{Settings, Track};
 use std::sync::LazyLock;
 use tokio::sync::watch;
 
+#[cfg(any(windows, unix))]
+mod covers;
+
 /// The Juniper Music application in the Discord Developer Portal.
 const JUNIPER_APPLICATION_ID: &str = "1578570478249836727";
 
@@ -250,6 +253,7 @@ mod ipc {
         let mut pipe = BufReader::new(pipe);
         let mut published = None::<Song>;
         let mut nonce = 0_u64;
+        let mut covers = super::covers::found();
         loop {
             let desired = if !*exit.borrow() && state.has_changed().is_ok() {
                 state
@@ -259,7 +263,13 @@ mod ipc {
             } else {
                 None
             };
-            let song = desired.as_ref().and_then(|item| item.song.clone());
+            let mut song = desired.as_ref().and_then(|item| item.song.clone());
+            covers.borrow_and_update();
+            if let Some(song) = &mut song
+                && song.artwork.is_none()
+            {
+                song.artwork = super::covers::cover(&song.artist, &song.album);
+            }
             if song != published {
                 nonce += 1;
                 let nonce = nonce.to_string();
@@ -284,6 +294,7 @@ mod ipc {
                 biased;
                 _ = exit.changed() => {}
                 _ = state.changed() => {}
+                _ = covers.changed() => {}
                 ready = pipe.fill_buf() => {
                     ready?;
                     timeout(IPC_TIMEOUT, receive(&mut pipe)).await??;
