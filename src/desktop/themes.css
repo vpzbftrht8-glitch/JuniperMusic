@@ -438,7 +438,7 @@
 #juniper:is([data-palette="sleek-cherry"], [data-palette="sleek-deep"]) .titlebar > .now-progress .native-slider-thumb { top: .5px; background: var(--spice-subtext); }
 #juniper:is([data-palette="sleek-cherry"], [data-palette="sleek-deep"]) .titlebar > .now-progress .now-times {
     inset: auto 0 13px;
-    transition: opacity .3s;
+    opacity: 1;
 }
 #juniper:is([data-palette="sleek-cherry"], [data-palette="sleek-deep"]) .titlebar > .now-progress .now-times time {
     padding: 0 4px;

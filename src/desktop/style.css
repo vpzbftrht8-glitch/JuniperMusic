@@ -331,6 +331,8 @@ button.now-title:hover { text-decoration: underline; }
     pointer-events: none; opacity: 0;
 }
 .now-progress:focus-within .now-times, .now-progress:hover .now-times { opacity: 1; }
+/* The song card shows its times all the time. */
+.app:not(.mini) .now > .now-progress .now-times { opacity: 1; }
 /* A click switches between the length and the time left, without saying so by the pointer. */
 .now-times .now-end { pointer-events: auto; cursor: default; }
 time { font-variant-numeric: tabular-nums; }

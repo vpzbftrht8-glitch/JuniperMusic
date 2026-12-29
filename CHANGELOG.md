@@ -7,6 +7,16 @@ All notable changes to Juniper Music are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.2.10] - 2026-12-29
+
+### Changed
+
+- The song card in the top bar shows the song's time all the time; release details still appear on hover.
+
+### Fixed
+
+- Covers of uploaded songs in the Discord status are found more often and shown properly.
+
 ## [0.2.9] - 2026-12-29
 
 ### Added
