@@ -324,7 +324,7 @@ func decryptSample(data []byte, patterns []mp4.SubSamplePattern, tenc *mp4.TencB
 	}
 	return nil
 }
-func samples(ctx context.Context, emit func([]byte) error, format codec.Format, data []byte, offset uint64, entries []track, trex *mp4.TrexBox, keys Keys, decoder codec.PCMDecoder, trim *int64) error {
+func samples(ctx context.Context, emit func([]byte) error, format codec.Format, data []byte, offset uint64, entries []track, trex *mp4.TrexBox, keys Keys, decoder codec.PCMDecoder, trim *int64, lastSegment bool) error {
 	reader := bytes.NewReader(data)
 	var fragment *mp4.Fragment
 	for reader.Len() > 0 {
@@ -396,10 +396,10 @@ func samples(ctx context.Context, emit func([]byte) error, format codec.Format, 
 				frameBytes := int(format.Channels) * int(format.Bits/8)
 				frames := len(pcm) / frameBytes
 				if s.Dur != 0 && uint32(frames) != s.Dur {
-					if format.Codec != "aac" || s.Dur > uint32(frames) {
+					if s.Dur > uint32(frames) || !paddedPacket(format.Codec, lastSegment && reader.Len() == 0 && i == len(full)-1) {
 						return errors.New("decoded frames differ from sample duration")
 					}
-					// The final AAC packet can have less playable audio than a full frame.
+					// A final packet can have less playable audio than a full frame.
 					frames = int(s.Dur)
 					pcm = pcm[:frames*frameBytes]
 				}
@@ -423,6 +423,12 @@ func samples(ctx context.Context, emit func([]byte) error, format codec.Format, 
 		}
 	}
 	return nil
+}
+
+// Whether a packet may decode to more audio than its duration says: AAC packets are padded,
+// ALAC only at the very end of a song. A mismatch anywhere else in lossless is damage.
+func paddedPacket(format string, last bool) bool {
+	return format == "aac" || last && format == "alac"
 }
 
 type Prepared struct {
@@ -516,6 +522,7 @@ func (p *Prepared) Decode(ctx context.Context, keys Keys, onFormat func(codec.Fo
 	lastKey := ""
 	first := p.segments[0]
 	trim := max(0, int64(math.Round((p.start-first.Start)*float64(format.SampleRate))))
+	remaining := len(p.segments)
 	consume := func(segment mediaRange, data []byte) error {
 		if e := ctx.Err(); e != nil {
 			return e
@@ -530,7 +537,8 @@ func (p *Prepared) Decode(ctx context.Context, keys Keys, onFormat func(codec.Fo
 			}
 			lastKey = segment.Key
 		}
-		return samples(ctx, emit, format, data, uint64(segment.Offset), entries, trex, keys, decoder, &trim)
+		remaining--
+		return samples(ctx, emit, format, data, uint64(segment.Offset), entries, trex, keys, decoder, &trim, remaining == 0)
 	}
 	ready, done := prefetch(ctx, p.segments[1:])
 	defer func() { cancel(); <-done }()

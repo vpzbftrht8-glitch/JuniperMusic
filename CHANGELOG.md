@@ -7,6 +7,12 @@ All notable changes to Juniper Music are listed here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Some songs failing with "the core couldn't play the track".
+- Crashes while resizing the window.
+- In a duet, the pause dots appear on the side of the voice that sings next.
+
 ## [0.2.10] - 2026-12-29
 
 ### Changed

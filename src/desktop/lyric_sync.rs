@@ -474,6 +474,7 @@ fn LyricLine(
     let ui = use_context::<Ui>();
     let id = line_id(index);
     let row = clock.row;
+    let sung = entries.clone();
     let state = use_memo(use_reactive!(|(entries, index)| {
         let (position, cursor) = row();
         cursor.line(&entries, index, position)
@@ -486,8 +487,11 @@ fn LyricLine(
         distance,
     } = state;
     let Some(line_index) = entry.line else {
+        // In a duet the dots wait on the side of the voice that sings next.
+        let opposite = options.spicy && sung[index + 1..].iter().find_map(|entry| entry.line)
+            .is_some_and(|next| lyrics.lines()[next].opposite_aligned);
         return rsx! {
-            div { id, class: if active { "lyric-break active" } else { "lyric-break" },
+            div { id, class: if active { "lyric-break active" } else { "lyric-break" }, "data-opposite": opposite.to_string(),
                 if active { Interlude { entry, clock, options } }
             }
         };

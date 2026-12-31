@@ -10,6 +10,8 @@ pub(super) struct Launcher {
     pub(super) wheel: Option<WheelScroll>,
     /// When content last moved under a resting pointer, whose `:hover` is then out of date.
     pub(super) hover_stale: Option<Instant>,
+    /// The pointer shows a resize arrow that has to be taken back.
+    pub(super) resize_cursor: bool,
     /// The element focused before `Action::TakeFocus`.
     pub(super) returned_focus: Option<(usize, u64)>,
     pub(super) probe: Option<FrameProbe>,
@@ -445,7 +447,7 @@ impl ApplicationHandler<BlitzShellEvent> for Launcher {
             && !view.window.is_maximized()
             && view.window.fullscreen().is_none()
             && let Some(direction) = resize_edge(view.mouse_pos, logical_size(&view.window))
-            && view.window.drag_resize_window(direction).is_ok()
+            && start_resize(&view.window, direction)
         {
             return;
         }
@@ -467,7 +469,20 @@ impl ApplicationHandler<BlitzShellEvent> for Launcher {
         if redraw && (self.wheel.is_some() || !self.scrolls.is_empty()) {
             self.animate(Instant::now());
         }
+        let moved = matches!(event, NativeEvent::CursorMoved { .. });
         self.app.window_event(event_loop, id, event);
+        // Arrows over the borders, which have no frame of their own to show them.
+        if moved && let Some(view) = self.app.windows.get(&id) {
+            let edge = (!view.window.is_maximized() && view.window.fullscreen().is_none())
+                .then(|| resize_edge(view.mouse_pos, logical_size(&view.window)))
+                .flatten();
+            if let Some(direction) = edge {
+                view.window.set_cursor(winit::window::CursorIcon::from(direction));
+            } else if self.resize_cursor {
+                view.window.set_cursor(winit::window::CursorIcon::Default);
+            }
+            self.resize_cursor = edge.is_some();
+        }
         if let (Some(probe), Some(started)) = (&mut self.probe, started) {
             probe.record(started.elapsed());
         }
@@ -587,6 +602,49 @@ pub(super) fn add_stylesheets(doc: &mut DioxusDocument) {
         include_str!("../../cosmic.css"),
     ] {
         doc.create_head_element("style", &[], &Some(css.into()));
+    }
+}
+
+/// Hands the drag over to the window system.
+#[cfg(not(windows))]
+fn start_resize(window: &winit::window::Window, direction: ResizeDirection) -> bool {
+    window.drag_resize_window(direction).is_ok()
+}
+
+/// winit sends `WM_NCLBUTTONDOWN` with the address of the pointer position where its value
+/// belongs, so Windows measures the drag from a random point and only some edges follow.
+#[cfg(windows)]
+fn start_resize(window: &winit::window::Window, direction: ResizeDirection) -> bool {
+    use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
+    use windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetCursorPos, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT,
+        HTTOPRIGHT, PostMessageW, WM_NCLBUTTONDOWN,
+    };
+    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    let Ok(RawWindowHandle::Win32(handle)) = window.window_handle().map(|handle| handle.as_raw()) else {
+        return false;
+    };
+    let edge = match direction {
+        ResizeDirection::East => HTRIGHT,
+        ResizeDirection::North => HTTOP,
+        ResizeDirection::NorthEast => HTTOPRIGHT,
+        ResizeDirection::NorthWest => HTTOPLEFT,
+        ResizeDirection::South => HTBOTTOM,
+        ResizeDirection::SouthEast => HTBOTTOMRIGHT,
+        ResizeDirection::SouthWest => HTBOTTOMLEFT,
+        ResizeDirection::West => HTLEFT,
+    };
+    let mut at = POINT::default();
+    // SAFETY: the handle is of this thread's live window, and the message carries no pointers.
+    unsafe {
+        if GetCursorPos(&mut at).is_err() {
+            return false;
+        }
+        let place = ((at.y as u32 & 0xffff) << 16 | (at.x as u32 & 0xffff)) as i32;
+        let _ = ReleaseCapture();
+        PostMessageW(Some(HWND(handle.hwnd.get() as *mut _)), WM_NCLBUTTONDOWN,
+            WPARAM(edge as usize), LPARAM(place as isize)).is_ok()
     }
 }
 
@@ -712,6 +770,7 @@ pub(super) fn run(app: fn() -> Element, settings: &Settings, event_loop: winit::
         scrolls: HashMap::new(),
         wheel: None,
         hover_stale: None,
+        resize_cursor: false,
         returned_focus: None,
         probe: FrameProbe::from_env(),
     };

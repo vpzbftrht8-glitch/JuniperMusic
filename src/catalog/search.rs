@@ -22,19 +22,25 @@ impl Catalog {
             self.cached_page(&ViewQuery::LibraryArtists),
             self.cached_page(&ViewQuery::LibraryAlbums),
         );
-        let played: Vec<&Group> = recent.iter().chain(&home)
-            .flat_map(|page| &page.groups)
-            .filter(|group| group.title == RECENTLY_PLAYED)
-            .collect();
-        let own = Own {
-            songs: played.iter().copied().chain(songs.iter().flat_map(|page| &page.groups))
-                .flat_map(|group| &group.tracks).collect(),
-            collections: played.iter().copied()
-                .chain(artists.iter().chain(&albums).flat_map(|page| &page.groups))
-                .flat_map(|group| &group.collections).collect(),
-        };
-        personalize(&mut groups, &own, term, !library);
-        Ok(groups)
+        // Folding every name of a large library takes a while; other requests must not wait.
+        let term = term.to_owned();
+        tokio::task::spawn_blocking(move || {
+            let played: Vec<&Group> = recent.iter().chain(&home)
+                .flat_map(|page| &page.groups)
+                .filter(|group| group.title == RECENTLY_PLAYED)
+                .collect();
+            let own = Own {
+                songs: played.iter().copied().chain(songs.iter().flat_map(|page| &page.groups))
+                    .flat_map(|group| &group.tracks).collect(),
+                collections: played.iter().copied()
+                    .chain(artists.iter().chain(&albums).flat_map(|page| &page.groups))
+                    .flat_map(|group| &group.collections).collect(),
+            };
+            personalize(&mut groups, &own, &term, !library);
+            groups
+        })
+        .await
+        .map_err(|_| ApiError::Unavailable)
     }
 
     /// Loads the library once for the search to know the listener's songs by.

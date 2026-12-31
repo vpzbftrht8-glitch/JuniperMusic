@@ -395,7 +395,11 @@ impl WindowRenderer for VelloWindowRenderer {
             && let RenderState::Active(state) = &mut self.render_state
             && (state.render_surface.config.width, state.render_surface.config.height) != (width, height)
         {
-            state.render_surface.resize(width, height);
+            // Like a frame, a new size may not fit in what memory is left.
+            if catch_unwind(AssertUnwindSafe(|| state.render_surface.resize(width, height))).is_err() {
+                self.lost.store(true, atomic::Ordering::Relaxed);
+                self.failed("the renderer panicked while resizing");
+            }
         };
     }
 

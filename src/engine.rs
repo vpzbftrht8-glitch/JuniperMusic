@@ -97,7 +97,7 @@ pub enum Command {
     /// The search window's query; a newer one replaces it, `None` cancels it.
     Search(u64, Option<ViewQuery>),
     CollectionTracks(u64, Box<crate::catalog::Collection>),
-    Wave(u64, crate::model::WaveMode, Track, Vec<String>),
+    Wave(u64, crate::model::WaveMode, Track, Vec<String>, Vec<crate::model::BlockedArtist>),
     StationTracks(u64, Box<crate::radio::Station>),
     ArtistData(u64, Provider, Option<Lookup>),
     /// Original release date, release type and label of a song, answered with `Event::ReleaseInfo`.
@@ -867,13 +867,15 @@ impl Actor {
                     }));
                 }
             }
-            Command::Wave(id, mode, seed, recent) => {
+            Command::Wave(id, mode, seed, recent, blocked) => {
                 abort(&mut self.wave);
                 let catalog = self.catalog.clone();
                 let events = self.events.clone();
                 self.wave = Some(tokio::spawn(async move {
                     let result = match catalog {
-                        Some(catalog) => catalog.wave_tracks(mode, &seed, &recent).await,
+                        // Each request has its own limit; together they must not leave the queue waiting.
+                        Some(catalog) => tokio::time::timeout(Duration::from_secs(12), catalog.wave_tracks(mode, &seed, &recent, &blocked))
+                            .await.unwrap_or(Err(ApiError::Network)),
                         None => Err(ApiError::NoSession),
                     };
                     events.send(Event::Wave(id, mode, result));

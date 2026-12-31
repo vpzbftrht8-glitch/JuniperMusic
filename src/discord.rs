@@ -268,7 +268,7 @@ mod ipc {
             if let Some(song) = &mut song
                 && song.artwork.is_none()
             {
-                song.artwork = super::covers::cover(&song.artist, &song.album);
+                song.artwork = super::covers::cover(&song.artist, &song.album, &song.title);
             }
             if song != published {
                 nonce += 1;

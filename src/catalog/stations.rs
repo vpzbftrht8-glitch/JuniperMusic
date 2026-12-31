@@ -19,7 +19,7 @@ impl Catalog {
     }
 
     pub async fn wave_tracks(
-        &self, mode: crate::model::WaveMode, seed: &Track, recent: &[String],
+        &self, mode: crate::model::WaveMode, seed: &Track, recent: &[String], blocked: &[crate::model::BlockedArtist],
     ) -> Result<Vec<Track>, ApiError> {
         use crate::model::WaveMode;
         use rand::seq::SliceRandom;
@@ -33,7 +33,8 @@ impl Catalog {
             {
                 similar.retain(|track| !page.groups.iter().flat_map(|group| &group.tracks).any(|owned| owned.id == track.id));
             }
-            similar.retain(|track| track.id != seed.id && !recent.contains(&track.id));
+            similar.retain(|track| track.id != seed.id && !recent.contains(&track.id)
+                && !crate::model::track_blocked(blocked, track));
             if !similar.is_empty() {
                 return Ok(similar);
             }
@@ -84,7 +85,8 @@ impl Catalog {
             candidates.into_iter().flat_map(|group| group.tracks).filter(|track| !owned.contains(track.id.as_str())).collect()
         };
         let mut seen = std::collections::HashSet::new();
-        tracks.retain(|track| track.in_catalog() && track.id != seed.id && seen.insert(track.id.clone()));
+        tracks.retain(|track| track.in_catalog() && track.id != seed.id && !crate::model::track_blocked(blocked, track)
+            && seen.insert(track.id.clone()));
         if tracks.iter().any(|track| !recent.contains(&track.id)) {
             tracks.retain(|track| !recent.contains(&track.id));
         }

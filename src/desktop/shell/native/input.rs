@@ -164,7 +164,7 @@ pub(super) fn wheel_target(doc: &BaseDocument, (x, y): (f32, f32)) -> Option<usi
 
 pub(super) fn resize_edge((x, y): (f32, f32), [width, height]: [f32; 2]) -> Option<ResizeDirection> {
     use ResizeDirection::*;
-    const BORDER: f32 = 5.0;
+    const BORDER: f32 = 8.0;
     if x < 0.0 || y < 0.0 || x >= width || y >= height {
         return None;
     }

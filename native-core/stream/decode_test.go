@@ -362,3 +362,9 @@ func TestOutputFailureCancelsInFlightPrefetch(t *testing.T) {
 		t.Fatal("decode returned with a live prefetch request")
 	}
 }
+
+func TestOnlyTheLastALACPacketMayBePadded(t *testing.T) {
+	if !paddedPacket("alac", true) || paddedPacket("alac", false) || !paddedPacket("aac", false) {
+		t.Fatal("wrong packets may be trimmed")
+	}
+}

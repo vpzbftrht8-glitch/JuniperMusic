@@ -1459,6 +1459,7 @@ impl Player {
                 self.settings.extensions.wave_mode,
                 seed,
                 recent,
+                self.settings.blocked_artists.clone(),
             ));
         }
     }
