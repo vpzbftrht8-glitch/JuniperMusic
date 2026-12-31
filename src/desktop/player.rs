@@ -325,6 +325,9 @@ pub(super) struct Player {
     pub(super) artist_info: bool,
     /// The window listing the kept TTML files is open.
     pub(super) ttml_manager: bool,
+    pub(super) folder_dialog: Option<super::pins::FolderDialog>,
+    /// The uploaded album whose cover link is being asked for.
+    pub(super) cover_dialog: Option<Collection>,
     /// Counts the times names of kept files were found, for the window that lists them.
     pub(super) lyric_names: u32,
     /// The lyrics' settings window is open.
@@ -345,6 +348,8 @@ pub(super) struct Player {
     pub(super) lyrics_stage: bool,
     pub(super) mini_expanded: bool,
     pub(super) wave_pending: bool,
+    /// The start of a song picked in the search, while songs like it are on the way.
+    search_fill: Option<u64>,
     pub(super) artist_data: HashMap<Provider, Arc<ArtistInfo>>,
     artist_data_active: HashMap<Provider, (String, u64)>,
     artist_data_request: u64,
@@ -430,6 +435,8 @@ impl Player {
             last_auto_seek: None,
             artist_info: false,
             ttml_manager: false,
+            folder_dialog: None,
+            cover_dialog: None,
             lyric_names: 0,
             lyrics_options: false,
             zoomed_cover: None,
@@ -444,6 +451,7 @@ impl Player {
             lyrics_stage: false,
             mini_expanded: false,
             wave_pending: false,
+            search_fill: None,
             artist_data: HashMap::new(),
             artist_data_active: HashMap::new(),
             artist_data_request: 0,
@@ -804,6 +812,14 @@ impl Player {
                     }
                 }
             }
+            Event::LyricSong(song) => match song {
+                Some(track) if track.playable() => self.play(*track),
+                _ => self.notice(t("Не удалось найти эту песню в Apple Music.")),
+            },
+            Event::CoverLink(album, found) => match found {
+                Some(picture) => self.set_cover(&album, Some(picture)),
+                None => self.notice(t("По этой ссылке не нашлось картинки.")),
+            },
             Event::LyricNames => {
                 self.lyric_names += 1;
                 self.changed();
@@ -817,6 +833,19 @@ impl Player {
                 self.library_index = Some(ids);
             }
             Event::StationTracks(id, station, result) => self.station_tracks(id, &station, result),
+            Event::Wave(id, _, result) if self.search_fill == Some(id) => {
+                self.search_fill = None;
+                // A song started since then has its own queue.
+                if id == self.generation
+                    && let Ok(mut tracks) = result
+                {
+                    self.drop_blocked(&mut tracks);
+                    if !tracks.is_empty() {
+                        self.settings.queue.follow(tracks);
+                        self.changed();
+                    }
+                }
+            }
             Event::Wave(id, mode, result) if id == self.generation && self.wave_pending => {
                 // Loopy can stop the core while waiting for the next track, leaving it idle.
                 // A user stop explicitly cancels the request instead.
@@ -1447,6 +1476,7 @@ impl Player {
             && let Some(seed) = self.settings.queue.current.clone()
         {
             self.wave_pending = true;
+            self.search_fill = None;
             let recent = self
                 .settings
                 .queue
@@ -1951,6 +1981,60 @@ impl Player {
         if !keys.is_empty() {
             self.send(Command::LyricNames(keys));
         }
+    }
+
+    pub(super) fn find_cover(&mut self, album: Collection, link: String) {
+        self.send(Command::CoverLink(Box::new(album), link));
+    }
+
+    /// Sets or takes back the listener's own cover for an uploaded album, also on the songs
+    /// already loaded.
+    pub(super) fn set_cover(&mut self, album: &Collection, picture: Option<String>) {
+        let key = crate::covers::key(&album.artist, &album.name);
+        match &picture {
+            Some(picture) => { self.settings.cover_links.insert(key.clone(), picture.clone()); }
+            None => { self.settings.cover_links.remove(&key); }
+        }
+        crate::covers::set_all(&self.settings.cover_links);
+        if let Some(picture) = picture {
+            let mine = |track: &&mut Track| track.uploaded() && crate::covers::key(&track.artist, &track.album) == key;
+            let queue = &mut self.settings.queue;
+            for track in queue.current.iter_mut().chain(queue.upcoming.iter_mut()).filter(mine) {
+                track.art = Some(picture.clone());
+            }
+            if let Some(shown) = self.collection.as_mut().filter(|shown| shown.kind == album.kind && shown.id == album.id) {
+                shown.art = Some(picture);
+            }
+        }
+        self.changed();
+        // The pages are read again, with the new picture.
+        self.request_page(true);
+    }
+
+    /// Plays the song of a kept file. The queue stays as it is.
+    pub(super) fn play_kept_lyrics(&mut self, key: String) {
+        if !self.playable() {
+            self.notice(t("Подключите Apple Music в настройках."));
+            return;
+        }
+        self.send(Command::LyricSong(key));
+    }
+
+    /// A song picked in the search: songs like it take the place of what was to come. The
+    /// listener's own queue stays.
+    pub(super) fn play_from_search(&mut self, track: Track) {
+        self.play(track.clone());
+        if !self.playable() {
+            return;
+        }
+        self.search_fill = Some(self.generation);
+        self.send(Command::Wave(
+            self.generation,
+            WaveMode::Flow,
+            track,
+            self.settings.queue.recent().take(16).map(|track| track.id.clone()).collect(),
+            self.settings.blocked_artists.clone(),
+        ));
     }
 
     pub(super) fn plays_own_lyrics_once(&self, id: &str) -> bool {

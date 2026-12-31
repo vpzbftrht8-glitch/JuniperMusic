@@ -501,7 +501,7 @@ fn activate(ui: Ui, entry: &Entry, next: bool) {
             ui.update(|player| player.collection_action((**item).clone(), CollectionAction::Next));
             return;
         }
-        Entry::Track(track) => ui.transport(|player| player.track_action(track, TrackAction::Play)),
+        Entry::Track(track) => ui.transport(|player| player.play_from_search((**track).clone())),
         Entry::Collection(item) => ui.update(|player| player.open_collection((**item).clone())),
         Entry::More(kind, _) => {
             search.write().expanded.push(*kind);

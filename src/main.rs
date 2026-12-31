@@ -4,6 +4,7 @@ mod art;
 mod artist_data;
 mod catalog;
 mod core;
+mod covers;
 mod credentials;
 mod desktop;
 mod discord;

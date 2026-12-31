@@ -60,6 +60,13 @@ impl Catalog {
 
     /// The names of the songs behind these keys of kept TTML files.
     pub(crate) async fn song_names(&self, keys: &[String]) -> Vec<(String, String)> {
+        self.kept_songs(keys).await.into_iter()
+            .map(|(key, song)| (key, format!("{} — {}", song.artist, song.title)))
+            .collect()
+    }
+
+    /// The songs behind these keys of kept TTML files.
+    pub(crate) async fn kept_songs(&self, keys: &[String]) -> Vec<(String, Track)> {
         let (own, catalog): (Vec<&String>, Vec<&String>) =
             keys.iter().partition(|key| crate::lyrics::custom::id_of(key).starts_with("i."));
         let mut found = Vec::new();
@@ -71,7 +78,7 @@ impl Catalog {
                 let Ok(page) = self.get::<Envelope>(path, &[("ids", &ids)]).await else { continue };
                 for song in Group::resources(String::new(), page.data, &self.store).tracks {
                     for key in chunk.iter().filter(|key| crate::lyrics::custom::id_of(key) == song.id) {
-                        found.push(((*key).clone(), format!("{} — {}", song.artist, song.title)));
+                        found.push(((*key).clone(), song.clone()));
                     }
                 }
             }

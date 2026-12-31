@@ -187,6 +187,13 @@ impl Queue {
         self.upcoming.splice(index..index, own);
     }
 
+    /// `tracks` come after the song that plays, behind the listener's own queue.
+    pub fn follow(&mut self, tracks: Vec<Track>) {
+        self.upcoming.retain(|track| track.queued);
+        self.context.clear();
+        self.upcoming.extend(tracks.into_iter().map(|track| Track { queued: false, ..track }));
+    }
+
     /// The list Repeat All starts again once nothing is left to come.
     pub fn set_context(&mut self, mut tracks: Vec<Track>) {
         tracks.truncate(MAX_UPCOMING_IMPORT);
@@ -1066,6 +1073,20 @@ pub enum LyricsBackground {
     None,
 }
 
+/// A playlist or an artist pinned to the sidebar.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct Pin {
+    pub item: crate::catalog::Collection,
+    #[serde(default)]
+    pub folder: Option<String>,
+}
+
+impl Pin {
+    pub fn is(&self, item: &crate::catalog::Collection) -> bool {
+        self.item.kind == item.kind && self.item.id == item.id
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -1092,6 +1113,10 @@ pub struct Settings {
     pub start_page: StartPage,
     pub confirm_queue: bool,
     pub confirm_exit: bool,
+    /// The close button hides the window to the notification area.
+    pub close_to_tray: bool,
+    /// Windows starts the app at sign-in.
+    pub launch_at_startup: bool,
     pub prewarm: bool,
     pub lyrics_follow: bool,
     pub lyrics_size: f32,
@@ -1103,6 +1128,10 @@ pub struct Settings {
     pub show_time_left: bool,
     /// Artists whose songs the queue leaves out, by name.
     pub blocked_artists: Vec<BlockedArtist>,
+    pub pins: Vec<Pin>,
+    /// Links to covers for uploaded albums, by `covers::key`.
+    pub cover_links: std::collections::BTreeMap<String, String>,
+    pub pin_folders: Vec<String>,
     pub discord_enabled: bool,
     pub discord_id: String,
     pub window: [f32; 2],
@@ -1153,6 +1182,8 @@ impl Default for Settings {
             start_page: StartPage::Home,
             confirm_queue: true,
             confirm_exit: false,
+            close_to_tray: false,
+            launch_at_startup: false,
             prewarm: true,
             lyrics_follow: true,
             lyrics_size: 24.0,
@@ -1174,6 +1205,9 @@ impl Default for Settings {
             apple_play_activity: true,
             show_time_left: false,
             blocked_artists: Vec::new(),
+            pins: Vec::new(),
+            cover_links: Default::default(),
+            pin_folders: Vec::new(),
             recent_searches: vec![],
             hotkeys: std::collections::BTreeMap::new(),
             check_updates: true,

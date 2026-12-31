@@ -7,8 +7,21 @@ All notable changes to Juniper Music are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Pinned playlists with folders, and pinned artists.
+- Options to start with Windows and to keep running in the tray on close.
+- A list of pending scrobbles in the Last.fm tab.
+
+### Changed
+
+- New settings design.
+- After playing a song from search, the queue fills with similar songs.
+- Saved TTML files can be played straight from their list.
+
 ### Fixed
 
+- The Last.fm tab was still in Russian with English selected.
 - Some songs failing with "the core couldn't play the track".
 - Crashes while resizing the window.
 - In a duet, the pause dots appear on the side of the voice that sings next.

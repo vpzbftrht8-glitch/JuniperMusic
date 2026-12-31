@@ -27,7 +27,7 @@ pub fn artwork_url(raw: &str, size: u32) -> Option<Url> {
     });
     let host = url.host_str()?;
     if url.scheme() == "https"
-        && (host.ends_with(".mzstatic.com") && language || private_host(host))
+        && (host.ends_with(".mzstatic.com") && language || private_host(host) || crate::covers::given(raw))
         && url.port().is_none()
         && url.username().is_empty()
         && url.password().is_none()

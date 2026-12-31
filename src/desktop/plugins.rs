@@ -688,6 +688,8 @@ struct Running {
     view: Option<ViewNode>,
     storage: Map<String, Value>,
     settings: Map<String, Value>,
+    /// The language of the app, as the package was last told.
+    language: &'static str,
     log: VecDeque<String>,
     /// Why the package's logic was stopped; it stays off until the app restarts or it is
     /// turned off and on.
@@ -812,7 +814,7 @@ impl Host {
         } else {
             Map::new()
         };
-        let mut running = Running { storage: storage.clone(), settings, ..Running::default() };
+        let mut running = Running { storage: storage.clone(), settings, language: crate::i18n::current().code(), ..Running::default() };
         if let Some(wasm) = &plugin.wasm {
             let wasm: &'static [u8] = wasm;
             match Worker::spawn(plugin, move || runtime::start(wasm), storage, VecDeque::new(), self.waker.clone()) {
@@ -876,9 +878,11 @@ impl Host {
             let settings = plugin.settings(states.get(&plugin.manifest.id));
             match host.running.get_mut(plugin.id()) {
                 Some(running) => {
-                    if running.settings != settings {
+                    let language = crate::i18n::current().code();
+                    if running.settings != settings || (!running.language.is_empty() && running.language != language) {
                         running.settings = settings.clone();
-                        events.push((plugin, json!({"type": "settings", "settings": settings})));
+                        running.language = language;
+                        events.push((plugin, json!({"type": "settings", "settings": settings, "language": language})));
                     }
                 }
                 None => {
@@ -886,7 +890,7 @@ impl Host {
                     host.running.insert(plugin.id(), running);
                     outcome.structural = true;
                     let state = scope(plugin, &snapshot, &settings);
-                    events.push((plugin, json!({"type": "start", "api": manifest::API_VERSION, "state": state})));
+                    events.push((plugin, json!({"type": "start", "api": manifest::API_VERSION, "state": state, "language": crate::i18n::current().code()})));
                 }
             }
         }

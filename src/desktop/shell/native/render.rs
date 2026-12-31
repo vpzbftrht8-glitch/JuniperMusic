@@ -266,6 +266,20 @@ impl Launcher {
                     }
                 }
             }
+            Action::Visibility(visible) => {
+                view.is_visible = *visible;
+                if *visible {
+                    view.request_redraw();
+                }
+                #[cfg(windows)]
+                {
+                    if *visible {
+                        super::super::super::system_media::on_window_shown();
+                    } else {
+                        super::super::super::system_media::on_window_hidden();
+                    }
+                }
+            }
             Action::Close => unreachable!(),
         }
     }

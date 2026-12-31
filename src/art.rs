@@ -126,7 +126,8 @@ pub(crate) async fn browser_bytes(client: &reqwest::Client, key: &Key) -> Option
     let url = artwork_url(&key.template, key.pixels)?;
     // An uploaded song's cover comes in one size and is shrunk here, so each size is its own
     // file; it stays found after the signature of its address has changed.
-    let private = private_artwork(&url);
+    // A cover given by link may be as large as an uploaded one and is shrunk the same way.
+    let private = private_artwork(&url) || crate::covers::given(&key.template);
     let mut identity = artwork_identity(&url);
     if private {
         identity = format!("{identity}#{}", key.pixels);

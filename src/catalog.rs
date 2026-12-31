@@ -575,6 +575,8 @@ impl Resource {
             .artwork
             .as_ref()
             .or_else(|| catalog.and_then(|entry| entry.attributes.artwork.as_ref()));
+        // The listener's own cover for an uploaded album.
+        let own = id.starts_with("i.").then(|| crate::covers::find(&attributes.artist_name, &attributes.album_name)).flatten();
         Some(Track {
             room_hint: false,
             queued: false,
@@ -588,7 +590,7 @@ impl Resource {
             release_date: attributes.release_date.clone(),
             genre: attributes.genre_names.first().cloned().unwrap_or_default(),
             explicit: attributes.content_rating.as_deref() == Some("explicit"),
-            art: art.and_then(|artwork| artwork_template(&artwork.url)),
+            art: own.or_else(|| art.and_then(|artwork| artwork_template(&artwork.url))),
             url: attributes
                 .url
                 .as_deref()
@@ -710,7 +712,10 @@ impl Resource {
             portrait_art: is_artist.then(|| {
                 artwork.and_then(Artwork::landscape_portrait)
             }).flatten(),
-            art: artwork.and_then(|artwork| artwork_template(&artwork.url)),
+            art: (self.kind == "library-albums")
+                .then(|| crate::covers::find(&attributes.artist_name, &attributes.name))
+                .flatten()
+                .or_else(|| artwork.and_then(|artwork| artwork_template(&artwork.url))),
         })
     }
 }

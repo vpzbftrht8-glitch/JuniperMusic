@@ -421,6 +421,10 @@ mod platform {
     }
 
     fn activate() {
+        // A window hidden to the tray is shown through the shell, which also resumes drawing.
+        if shell::window().is_hidden() {
+            shell::window().show_and_focus();
+        }
         if let Some(raw) = shell::window().hwnd() {
             let hwnd = HWND(raw as _);
             // SAFETY: this is the main window on its owning thread.
@@ -429,6 +433,27 @@ mod platform {
                 let _ = SetForegroundWindow(hwnd);
             }
         }
+    }
+
+    /// The taskbar button comes back without its thumbnail buttons after the tray.
+    pub(in crate::desktop) fn on_window_shown() {
+        BACKEND.with(|backend| {
+            if let Ok(mut backend) = backend.try_borrow_mut()
+                && let Some(backend) = backend.as_mut()
+            {
+                backend.add_buttons();
+            }
+        });
+    }
+
+    pub(in crate::desktop) fn on_window_hidden() {
+        BACKEND.with(|backend| {
+            if let Ok(mut backend) = backend.try_borrow_mut()
+                && let Some(backend) = backend.as_mut()
+            {
+                backend.buttons_added = false;
+            }
+        });
     }
 
     /// Shows the player's current state in Windows. Cheap when nothing changed.
@@ -890,6 +915,12 @@ mod platform {
     pub(in crate::desktop) fn use_system_media(_ui: Ui) {}
 
     pub(in crate::desktop) fn update(_player: &Player) {}
+
+    #[allow(dead_code)]
+    pub(in crate::desktop) fn on_window_shown() {}
+
+    #[allow(dead_code)]
+    pub(in crate::desktop) fn on_window_hidden() {}
 }
 
 #[cfg(test)]

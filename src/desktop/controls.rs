@@ -115,6 +115,7 @@ pub(super) fn Glyph(name: &'static str) -> Element {
         }
         "playlist" => "M3 7h8M3 10.4h8M3 13.8h8",
         "down" => "m6 9 6 6 6-6",
+        "up" => "m6 15 6-6 6 6",
         "grip" => "M6 8h12M6 12h12M6 16h12",
         "sort" => "M3 7h18M6 12h12M9 17h6",
         "pencil" => "m4 16 12-12 4 4L8 20l-5 1 1-5Zm10-10 4 4",
@@ -134,6 +135,8 @@ pub(super) fn Glyph(name: &'static str) -> Element {
         }
         "repeat" => "M5 11V7h14m-3-3 3 3-3 3m3 3v4H5m3 3-3-3 3-3",
         "repeat-one" => "M5 11V7h14m-3-3 3 3-3 3m3 3v4H5m3 3-3-3 3-3m3.5-3 1.5-.7V14",
+        "trash" => "M4 7h16M9 7V4h6v3M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M10 11v6M14 11v6",
+        "folder" => "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z",
         "close" => "m6 6 12 12M18 6 6 18",
         "window-minimize" => "M5 12h14",
         "window-maximize" => "M6 6h12v12H6z",
@@ -826,6 +829,11 @@ pub(super) fn CollectionMenu(item: Collection) -> Element {
     let current_playlist = playlist && player.view == View::Collection
         && player.collection.as_ref().is_some_and(|c| c.kind == item.kind && c.id == item.id);
     let edit = item.clone();
+    let pin = item.clone();
+    let cover = item.clone();
+    let uncover = item.clone();
+    let uploaded_album = item.kind == "library-albums";
+    let covered = uploaded_album && player.settings.cover_links.contains_key(&crate::covers::key(&item.artist, &item.name));
     let add_to = item.clone();
     let open = item.clone();
     let search = item.name.clone();
@@ -867,6 +875,17 @@ pub(super) fn CollectionMenu(item: Collection) -> Element {
                     "{favorite.label}"
                 }
             }
+        }
+        if uploaded_album {
+            hr {}
+            button { onclick: move |_| ui.update(|p| p.cover_dialog = Some(cover.clone())), {t("Обложка по ссылке…")} }
+            if covered {
+                button { onclick: move |_| ui.update(|p| p.set_cover(&uncover, None)), {t("Убрать свою обложку")} }
+            }
+        }
+        if super::pins::pinnable(&pin) {
+            hr {}
+            super::pins::PinMenu { item: pin.clone() }
         }
         if player.has_catalog() {
             hr {}

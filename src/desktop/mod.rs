@@ -11,6 +11,7 @@ mod player;
 mod playlists;
 mod main_artist;
 mod pick_file;
+mod pins;
 mod plugins;
 mod preferences;
 pub(crate) mod release_date;
@@ -25,6 +26,7 @@ mod starfield;
 #[cfg(test)]
 mod i18n_tests;
 mod themes;
+mod tray;
 
 use crate::{
     engine::{Engine, Event as CoreEvent},
@@ -46,6 +48,7 @@ pub fn launch() {
     let settings = loaded.settings.clone();
     *STARTUP.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(loaded);
     crate::i18n::apply(settings.language);
+    crate::covers::set_all(&settings.cover_links);
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -56,8 +59,12 @@ pub fn launch() {
     // single Tokio task with a finite cooperative polling budget.
     let _runtime = runtime.enter();
     system_media::set_app_id();
+    tray::sync_launch_at_startup(settings.launch_at_startup);
     shell::launch(App, &settings);
 }
+
+/// Below this window width the sidebar shows only its icons.
+const NARROW: f64 = 760.0;
 
 /// Initial and minimum logical window sizes for the saved layout.
 fn window_sizes(settings: &Settings) -> ([f32; 2], [f32; 2]) {
@@ -243,6 +250,7 @@ fn App() -> Element {
     controls::use_overlay();
     let drag = playlists::drag::provide();
     system_media::use_system_media(ui);
+    tray::use_tray(ui);
     let update_window = shell::use_window();
     use_future(move || {
         let update_window = update_window.clone();
@@ -339,6 +347,7 @@ fn App() -> Element {
                     player.update_presence();
                 }
                 system_media::update(&player);
+                tray::update_player(&player);
                 drop(player);
                 if queue {
                     let mut revision = ui.queue;
@@ -369,12 +378,16 @@ fn App() -> Element {
             _ => {}
         }
         if event == shell::WindowEvent::CloseRequested {
-            save_window(ui, &window);
-            if ui.player.peek().settings.confirm_exit {
-                ui.update(|player| player.confirmation = Some(Confirmation::Exit));
-                shell::later(window.clone(), |window| window.show());
+            if ui.player.peek().settings.close_to_tray {
+                hide_to_tray(ui, &window);
             } else {
-                finish_close(ui, &window);
+                save_window(ui, &window);
+                if ui.player.peek().settings.confirm_exit {
+                    ui.update(|player| player.confirmation = Some(Confirmation::Exit));
+                    shell::later(window.clone(), |window| window.show());
+                } else {
+                    finish_close(ui, &window);
+                }
             }
         }
     });
@@ -395,8 +408,10 @@ fn App() -> Element {
     let [r, g, b] = settings.accent;
     let rail = (ui.rail)();
     let dragged = rail.and_then(|drag| drag.width);
-    let collapsed = dragged.map_or(settings.collapsed, |width| width == RailDrag::COLLAPSED);
-    let width = dragged.unwrap_or(if settings.collapsed {
+    // A narrow window folds the sidebar by itself; the setting keeps what the listener chose.
+    let folded = settings.collapsed || viewport()[0] < NARROW;
+    let collapsed = dragged.map_or(folded, |width| width == RailDrag::COLLAPSED);
+    let width = dragged.unwrap_or(if folded {
         RailDrag::COLLAPSED
     } else {
         settings.sidebar_width.clamp(160.0, 340.0)
@@ -426,7 +441,7 @@ fn App() -> Element {
         let (content, panel) = native_content_width(outer, f64::from(width), player.lyrics_open, player.queue_panel_open, artist);
         use std::fmt::Write as _;
         let _ = write!(css, "--cq:{}px;--listen-panel-width:{panel}px;--window-width:{outer}px;--window-height:{height}px;", content / 100.0);
-        let breakpoints = [430, 515, 525, 640, 690]
+        let breakpoints = [430, 515, 525, 640, 690, 790]
             .into_iter()
             .filter(|n| content <= f64::from(*n))
             .map(|n| n.to_string())
@@ -504,6 +519,8 @@ fn App() -> Element {
             if player.artist_info { pages::ArtistInfo {} }
             if player.ttml_manager { pages::KeptLyrics {} }
             release_date::Dialog {}
+            if player.folder_dialog.is_some() { pins::Dialog {} }
+            if player.cover_dialog.is_some() { pins::CoverDialog {} }
             marketplace::Detail {}
             if player.login.visible { preferences::SignIn {} }
             if player.playlists.open() && player.confirmation.is_none() { playlists::Dialog {} }
@@ -609,6 +626,7 @@ fn Sidebar() -> Element {
                     NavButton { view: View::Recent, icon: "history", selected: player.view == View::Recent }
                     NavButton { view: View::Queue, icon: "queue", selected: player.view == View::Queue }
                 }
+                pins::Pinned {}
                 plugins::ui::NavItems {}
             }
             div { class: "sidebar-foot",
@@ -746,11 +764,32 @@ fn finish_close(ui: Ui, window: &shell::Window) {
     save_window(ui, window);
     let mut state = ui.player;
     state.write().flush_settings();
+    tray::shutdown();
     window.close();
 }
 
-fn request_close(ui: Ui, window: &shell::Window) {
+/// Hides the window and keeps playing; the tray icon brings it back.
+fn hide_to_tray(ui: Ui, window: &shell::Window) {
+    save_window(ui, window);
+    window.hide();
+    tray::update(&ui.player.peek(), true);
+}
+
+/// "Quit" in the tray menu: asks first when the settings say so.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn quit_from_tray(ui: Ui, window: &shell::Window) {
     if ui.player.peek().settings.confirm_exit {
+        window.show_and_focus();
+        ui.update(|player| player.confirmation = Some(Confirmation::Exit));
+    } else {
+        finish_close(ui, window);
+    }
+}
+
+fn request_close(ui: Ui, window: &shell::Window) {
+    if ui.player.peek().settings.close_to_tray {
+        hide_to_tray(ui, window);
+    } else if ui.player.peek().settings.confirm_exit {
         ui.update(|player| player.confirmation = Some(Confirmation::Exit));
     } else {
         finish_close(ui, window);

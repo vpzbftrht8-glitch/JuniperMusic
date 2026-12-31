@@ -123,6 +123,12 @@ impl NativeWindow {
         self.window.as_ref().map_or(1.0, |window| window.scale_factor())
     }
 
+    pub(super) fn focus_window(&self) {
+        if let Some(window) = &self.window {
+            window.focus_window();
+        }
+    }
+
     pub(super) fn set_visible(&self, visible: bool) {
         if let Some(window) = &self.window {
             window.set_visible(visible);

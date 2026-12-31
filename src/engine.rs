@@ -64,6 +64,10 @@ pub enum Event {
     LibraryIds(std::collections::HashSet<catalog::FavoriteKey>),
     /// Names of kept TTML files were written.
     LyricNames,
+    /// The picture behind a cover link given for an album, or none found there.
+    CoverLink(Box<crate::catalog::Collection>, Option<String>),
+    /// The song of a kept TTML file, to play it.
+    LyricSong(Option<Box<Track>>),
     Lyrics(u64, Result<Arc<Lyrics>, LyricsError>),
     CoverTone(String, Option<[u8; 3]>),
     Notice(&'static str),
@@ -138,6 +142,10 @@ pub enum Command {
     LibraryIds,
     /// Keys of kept TTML files whose songs have no name yet.
     LyricNames(Vec<String>),
+    /// Finds the picture behind a cover link.
+    CoverLink(Box<crate::catalog::Collection>, String),
+    /// Looks up the song of a kept TTML file.
+    LyricSong(String),
     Playlists(u64),
     RecoverablePlaylists(u64),
     RestorePlaylist(u64, Box<catalog::Collection>),
@@ -464,6 +472,8 @@ impl Actor {
             | Command::Favorite(..)
             | Command::LibraryIds
             | Command::LyricNames(_)
+            | Command::CoverLink(..)
+            | Command::LyricSong(_)
             | Command::PlayActivity(_)
             | Command::Library(..) => self.catalog_command(command),
         }
@@ -1001,6 +1011,24 @@ impl Actor {
                         }
                     });
                 }
+            }
+            Command::LyricSong(key) => {
+                let catalog = self.catalog.clone();
+                let events = self.events.clone();
+                tokio::spawn(async move {
+                    let song = match catalog {
+                        Some(catalog) => catalog.kept_songs(&[key]).await.into_iter().next(),
+                        None => None,
+                    };
+                    events.send(Event::LyricSong(song.map(|(_, track)| Box::new(track))));
+                });
+            }
+            Command::CoverLink(album, link) => {
+                let events = self.events.clone();
+                tokio::spawn(async move {
+                    let found = crate::covers::resolve(&link).await;
+                    events.send(Event::CoverLink(album, found));
+                });
             }
             Command::LibraryIds => {
                 abort(&mut self.library_index);

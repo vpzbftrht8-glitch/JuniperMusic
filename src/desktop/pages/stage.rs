@@ -380,15 +380,19 @@ pub(in crate::desktop) fn KeptLyrics() -> Element {
                 div { class: "kept-lyrics",
                     for (id, name) in kept() {
                         div { key: "{id}", class: "kept-lyrics-row",
+                            IconButton { icon: "play", label: t("Слушать"), action: {
+                                let key = id.clone();
+                                move |_| ui.transport(|p| p.play_kept_lyrics(key.clone()))
+                            } }
                             div { class: "kept-lyrics-song",
                                 if !name.is_empty() { span { title: "{name}", "{name}" } }
                                 small { class: "subtle", {crate::lyrics::custom::id_of(&id)} }
                             }
-                            button { class: "button", onclick: move |_| {
+                            IconButton { icon: "trash", label: t("Удалить"), action: move |_| {
                                 let gone = [id.clone()];
                                 ui.update(|p| p.drop_kept_lyrics(&gone));
                                 kept.set(crate::lyrics::custom::list());
-                            }, {t("Удалить")} }
+                            } }
                         }
                     }
                 }
