@@ -9,7 +9,7 @@ use crate::{
     discord,
     engine::{Command, Connection, Engine, Event},
     lyrics::{Lyrics, LyricsError},
-    model::{EndGate, LoopMarkers, Playback, Repeat, Settings, StartPage, State, Track, WaveMode},
+    model::{EndGate, LoopMarkers, Playback, Repeat, Settings, StartPage, State, Track, Transition, WaveMode},
 };
 use std::{
     collections::{HashMap, HashSet, VecDeque},
@@ -311,6 +311,13 @@ pub(super) struct Player {
     /// The action whose new hotkey the settings wait for.
     pub(super) hotkey_capture: Option<super::hotkeys::Action>,
     pub(super) logged_playback: Option<u64>,
+    transitions_supported: bool,
+    /// What the core was last told follows the playing song, and the songs it was told of
+    /// for this generation: it may pass into any of them.
+    transition_sent: (Option<String>, Transition),
+    told_next: Vec<Track>,
+    /// Set when the core passed into the next song, for the interface to redraw.
+    pub(super) advanced: bool,
     pub(super) state: State,
     /// The song and place last written by `remember_position`.
     remembered: Option<(String, u64)>,
@@ -427,6 +434,10 @@ impl Player {
             sleep: None,
             hotkey_capture: None,
             logged_playback: None,
+            transitions_supported: false,
+            transition_sent: (None, Transition::None),
+            told_next: Vec::new(),
+            advanced: false,
             state: State::default(),
             synced: Instant::now(),
             seek: None,
@@ -673,6 +684,7 @@ impl Player {
             }
             Event::Storefronts(Err(error)) => self.stores_error = Some(error),
             Event::NormalizationSupported(supported) => self.normalization_supported = Some(supported),
+            Event::TransitionsSupported(supported) => self.transitions_supported = supported,
             Event::Playlists(id, result) => self.playlists.receive(id, result),
             Event::PlaylistSaved(id, result) => {
                 if self.playlists.moving() {
@@ -710,6 +722,9 @@ impl Player {
                 self.update_state = UpdateState::Failed(error.message());
             }
             Event::Playback(generation, state) if generation == self.generation => {
+                if self.radio.is_none() && self.settings.queue.current.as_ref().is_some_and(|track| track.id != state.track_id) {
+                    self.pass_into(&state.track_id);
+                }
                 if state.status == Playback::Playing && self.logged_playback != Some(generation) && self.radio.is_none() {
                     self.settings.queue.log_playback();
                     self.logged_playback = Some(generation);
@@ -1388,18 +1403,16 @@ impl Player {
             self.refresh_lyrics();
         }
         self.changed();
+        let (next, transition) = self.following(&track);
+        self.transition_sent = (next.as_ref().map(|next| next.id.clone()), transition);
+        self.told_next = next.iter().cloned().collect();
         self.send(Command::Play {
             generation: self.generation,
             track,
             position,
-            next: self
-                .settings
-                .queue
-                .upcoming
-                .first()
-                .filter(|_| self.settings.prewarm && self.settings.repeat != Repeat::One)
-                .map(|next| Box::new(next.clone())),
+            next: next.map(Box::new),
             quality: self.settings.quality,
+            transition,
         });
         if fade_in {
             let over = Duration::from_secs(u64::from(self.settings.crossfade.min(crate::model::CROSSFADE_MAX)));
@@ -2128,14 +2141,108 @@ impl Player {
         }
     }
 
+    /// The song to come after `current`, and how the two should pass into each other.
+    fn following(&self, current: &Track) -> (Option<Track>, Transition) {
+        let next = self.settings.queue.upcoming.first().filter(|_| self.settings.repeat != Repeat::One);
+        let transition = next.map_or(Transition::None, |next| self.transition_between(current, next));
+        let next = next.filter(|_| self.settings.prewarm || transition != Transition::None);
+        (next.cloned(), transition)
+    }
+
+    fn transition_between(&self, current: &Track, next: &Track) -> Transition {
+        // Songs that must end where they end, or that another listener controls.
+        let held = !self.transitions_supported
+            || self.sleep == Some(SleepTimer::AfterSong)
+            || self.together.service.role().is_some()
+            || !next.in_catalog()
+            || current.same_song(next)
+            || self.markers_for(&current.id, current.duration).is_some()
+            || self.markers_for(&next.id, next.duration).is_some();
+        if held {
+            return Transition::None;
+        }
+        if self.settings.automix {
+            // An album played in order keeps the way from song to song its makers gave it.
+            let album = !self.settings.shuffle
+                && !current.album.is_empty()
+                && current.album == next.album
+                && !next.queued;
+            return if album { Transition::None } else { Transition::AutoMix };
+        }
+        match self.settings.crossfade.min(crate::model::CROSSFADE_MAX) {
+            0 => Transition::None,
+            seconds => Transition::Crossfade(seconds),
+        }
+    }
+
+    /// Keeps the core's idea of the next song up to date with the queue and the settings.
+    fn sync_transition(&mut self) {
+        if self.radio.is_some() || !matches!(self.state.status, Playback::Playing | Playback::Paused) {
+            return;
+        }
+        let Some(current) = self.settings.queue.current.clone() else { return };
+        let (next, transition) = self.following(&current);
+        let wanted = (next.as_ref().map(|next| next.id.clone()), transition);
+        if wanted == self.transition_sent {
+            return;
+        }
+        self.transition_sent = wanted;
+        if let Some(next) = &next
+            && !self.told_next.iter().any(|told| told.id == next.id)
+        {
+            self.told_next.push(next.clone());
+        }
+        if self.transitions_supported {
+            self.send(Command::Next { generation: self.generation, next: next.map(Box::new), transition });
+        }
+    }
+
+    /// The core overlapped the playing song with `id` and that one is now heard: the queue
+    /// moves on as if the song had ended, without starting anything.
+    fn pass_into(&mut self, id: &str) {
+        let Some(told) = self.told_next.iter().find(|track| track.id == id).cloned() else { return };
+        let records = self.play_activity.on_ended(now_ms());
+        self.report_plays(records);
+        let queue = &mut self.settings.queue;
+        match queue.upcoming.iter().position(|track| track.id == id) {
+            Some(index) => queue.jump(index),
+            // It was taken out of the queue while the two were already overlapping.
+            None => Some(queue.start(told)),
+        };
+        self.logged_playback = None;
+        self.advanced = true;
+        self.fade_out = None;
+        self.pending_seek = None;
+        self.seek = None;
+        self.skip_from = None;
+        self.last_auto_seek = None;
+        self.transition_sent = (None, Transition::None);
+        self.told_next.clear();
+        self.refresh_cover_tone();
+        self.one_play_lyrics = None;
+        if self.lyrics_open {
+            self.refresh_lyrics();
+        }
+        self.changed();
+        self.continue_station();
+    }
+
     /// Starts fading out the end of the song when it is within the crossfade, so the next one
-    /// can fade in. The core plays one song at a time, so the two do not overlap.
+    /// can fade in. This is for where the core cannot overlap the two.
     pub(super) fn check_crossfade(&mut self) {
+        self.sync_transition();
+        // A transition that is ready makes its own way; so will one still being made.
+        if self.state.transition.is_some() {
+            self.cancel_fade();
+            return;
+        }
         let window = u64::from(self.settings.crossfade.min(crate::model::CROSSFADE_MAX)) * 1000;
         if self.state.status != Playback::Playing {
             return;
         }
-        if window == 0 || self.radio.is_some() || self.settings.repeat == Repeat::One {
+        // AutoMix decides by itself, also when it is better to leave the songs as they are.
+        let automix = self.settings.automix && self.transitions_supported;
+        if window == 0 || automix || self.radio.is_some() || self.settings.repeat == Repeat::One {
             self.cancel_fade();
             return;
         }
@@ -2437,6 +2544,37 @@ mod tests {
 
     fn song(id: &str) -> Track {
         Track { id: id.to_owned(), store: "us".to_owned(), ..Track::default() }
+    }
+
+    #[test]
+    fn a_transition_moves_the_queue_on_without_starting_a_song() {
+        let mut player = signed_in();
+        player.receive(Event::TransitionsSupported(true));
+        player.settings.automix = true;
+        player.settings.queue.start(song("1"));
+        player.settings.queue.upcoming = vec![song("2"), song("3")];
+        player.launch(song("1"));
+        let generation = player.generation;
+        assert_eq!(player.following(&song("1")), (Some(song("2")), Transition::AutoMix));
+
+        // An album in order keeps its own way from song to song; a crossfade does not mind.
+        let of_album = |id| Track { album: "A".to_owned(), ..song(id) };
+        assert_eq!(player.transition_between(&of_album("1"), &of_album("2")), Transition::None);
+        player.settings.shuffle = true;
+        assert_eq!(player.transition_between(&of_album("1"), &of_album("2")), Transition::AutoMix);
+        assert_eq!(player.transition_between(&song("1"), &song("1")), Transition::None);
+        player.settings.automix = false;
+        player.settings.crossfade = 6;
+        assert_eq!(player.transition_between(&of_album("1"), &of_album("2")), Transition::Crossfade(6));
+
+        let playing = |id: &str| State { status: Playback::Playing, track_id: id.to_owned(), ..State::default() };
+        player.receive(Event::Playback(generation, playing("1")));
+        player.receive(Event::Playback(generation, playing("2")));
+        assert_eq!(player.generation, generation, "nothing new is started");
+        assert_eq!(player.settings.queue.current.as_ref().map(|track| track.id.as_str()), Some("2"));
+        assert_eq!(player.settings.queue.upcoming, [song("3")]);
+        assert_eq!(player.logged_playback, Some(generation), "the new song is logged too");
+        assert!(player.advanced);
     }
 
     fn song_key(id: &str) -> FavoriteKey {

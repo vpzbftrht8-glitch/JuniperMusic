@@ -28,6 +28,7 @@ type State struct {
 	Format      *codec.Format `json:"format,omitempty"` // source, not a DAC claim
 	OutputRate  float64       `json:"outputRate,omitempty"`
 	Error       string        `json:"error,omitempty"`
+	Transition  string        `json:"transition,omitempty"` // "crossfade" or "automix" once ready
 	OutputStats *audio.Stats  `json:"outputStats,omitempty"`
 }
 type Output interface {
@@ -63,6 +64,18 @@ type job struct {
 	// keysSuspect is set when decoding failed on its own (not the output, the catalog or
 	// the download): only then is the native helper restarted after the error.
 	keysSuspect bool
+	// What follows the song and how, as asked for and as granted.
+	transition Transition
+	asked      wish
+	changed    chan struct{}
+	// The state of a job that passes from song to song; rate is the output's.
+	rate      uint32
+	playing   *deck
+	plan      *planned
+	committed bool
+	change    *change
+	into      string // the song being written into, while committed
+	later     *wish  // what was asked to follow it
 }
 type preparedTrack struct {
 	id, quality string
@@ -96,6 +109,8 @@ type Player struct {
 	targetLUFS  atomic.Int32
 	loudness    loudnessCache // accessed only by the single active song decoder
 	upload      *downloadedUpload
+	// openSong stands in for the download of a next song in tests.
+	openSong func(context.Context, Resolver, string, string) (decoding, int64, error)
 }
 
 // The file of the uploaded song playing now, kept so that a seek or a replay does not
@@ -202,13 +217,16 @@ func New(c Config) *Player { return &Player{config: c, state: State{Status: "idl
 func (p *Player) State() State {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.job != nil {
+		p.applyChange(p.job, false)
+	}
 	s := p.state
 	if p.job != nil && p.job.sink != nil {
 		if output, ok := p.job.sink.(interface{ Stats() audio.Stats }); ok {
 			stats := output.Stats()
 			s.OutputStats = &stats
 		}
-		s.Position = p.job.offset + int64(math.Max(0, p.job.sink.Position())*1000)
+		s.Position = p.positionLocked()
 		if s.Duration > 0 && s.Position > s.Duration {
 			s.Position = s.Duration
 		}
@@ -255,10 +273,17 @@ func (p *Player) Play(ctx context.Context, id string, position int64, quality st
 func (p *Player) PlayWithNext(ctx context.Context, id string, position int64, quality, nextID string) error {
 	p.op.Lock()
 	defer p.op.Unlock()
-	return p.playLocked(ctx, id, position, quality, nextID, false)
+	return p.playLocked(ctx, id, position, quality, nextID, false, Transition{})
 }
 
-func (p *Player) playLocked(ctx context.Context, id string, position int64, quality, nextID string, paused bool) error {
+// PlayInto is PlayWithNext with a transition into the next song.
+func (p *Player) PlayInto(ctx context.Context, id string, position int64, quality, nextID string, t Transition) error {
+	p.op.Lock()
+	defer p.op.Unlock()
+	return p.playLocked(ctx, id, position, quality, nextID, false, t)
+}
+
+func (p *Player) playLocked(ctx context.Context, id string, position int64, quality, nextID string, paused bool, transition Transition) error {
 	if !catalogID.MatchString(id) && !catalog.IsLibraryID(id) {
 		return errors.New("unsupported")
 	}
@@ -286,7 +311,9 @@ func (p *Player) playLocked(ctx context.Context, id string, position int64, qual
 	p.playRequest++
 	p.stopLocked()
 	child, cancel := context.WithCancel(ctx)
-	j := &job{ctx: child, cancel: cancel, done: make(chan struct{}), offset: position, nextID: nextID}
+	transition = transition.valid()
+	j := &job{ctx: child, cancel: cancel, done: make(chan struct{}), offset: position, nextID: nextID,
+		transition: transition, asked: wish{next: nextID, transition: transition}, changed: make(chan struct{}, 1)}
 	p.mu.Lock()
 	var ahead *preparedTrack
 	if a := p.ahead; a != nil {
@@ -493,7 +520,18 @@ func (p *Player) run(j *job, resolver Resolver, id, quality string, ahead *prepa
 		keys, err = p.openKeys(j.ctx)
 	}
 	var format codec.Format
-	if err == nil && j.ctx.Err() == nil {
+	through := j.transition.Mode != ""
+	if through && err == nil && j.ctx.Err() == nil {
+		p.mu.Lock()
+		p.state.Duration = duration
+		p.mu.Unlock()
+		var failed string
+		if failed, err = p.playThrough(j, resolver, id, quality, input, keys, duration); err != nil && failed != "" && j.ctx.Err() == nil {
+			p.forgetPlan(resolver, failed, quality)
+			j.keysSuspect = true
+		}
+		format.SampleRate = j.rate
+	} else if err == nil && j.ctx.Err() == nil {
 		p.mu.Lock()
 		p.state.Duration = duration
 		p.mu.Unlock()
@@ -525,7 +563,7 @@ func (p *Player) run(j *job, resolver Resolver, id, quality string, ahead *prepa
 			if callbackErr = p.writeOutput(j, format, pcm); callbackErr != nil {
 				return callbackErr
 			}
-			if j.nextID != "" && j.frames >= int64(format.SampleRate)/2 {
+			if p.hasNext(j) && j.frames >= int64(format.SampleRate)/2 {
 				played := j.offset + j.frames*1000/int64(format.SampleRate)
 				nearEnd := duration > 0 && played >= duration-10000
 				if !startedAhead || nearEnd && !checkedEnd {
@@ -576,6 +614,12 @@ func (p *Player) run(j *job, resolver Resolver, id, quality string, ahead *prepa
 		}
 	}
 	p.finishJob(j, err)
+}
+
+func (p *Player) hasNext(j *job) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return j.nextID != ""
 }
 
 func (p *Player) openOutput(j *job, f codec.Format) error {
@@ -646,6 +690,8 @@ func (p *Player) writeOutput(j *job, format codec.Format, pcm []byte) error {
 
 func (p *Player) finishJob(j *job, err error) {
 	p.mu.Lock()
+	p.applyChange(j, err == nil && j.ctx.Err() == nil)
+	p.state.Transition = ""
 	sink := j.sink
 	if sink != nil {
 		if output, ok := sink.(interface{ Stats() audio.Stats }); ok {
@@ -753,12 +799,12 @@ func (p *Player) seekLocked(ctx context.Context, ms int64, quality string) error
 		return errors.New("invalid position")
 	}
 	p.mu.Lock()
-	nextID := ""
+	nextID, transition := "", Transition{}
 	if p.job != nil && p.state.TrackID == s.TrackID {
-		nextID = p.job.nextID
+		nextID, transition = p.job.asked.next, p.job.asked.transition
 	}
 	p.mu.Unlock()
-	return p.playLocked(ctx, s.TrackID, ms, quality, nextID, s.Status == "paused")
+	return p.playLocked(ctx, s.TrackID, ms, quality, nextID, s.Status == "paused", transition)
 }
 func (p *Player) Stop() {
 	p.op.Lock()

@@ -136,6 +136,9 @@ pub struct Hello {
     pub live_radio: bool,
     #[serde(default)]
     pub normalization: bool,
+    /// The core overlaps songs itself: crossfade and AutoMix.
+    #[serde(default)]
+    pub transitions: bool,
 }
 
 #[derive(Serialize)]

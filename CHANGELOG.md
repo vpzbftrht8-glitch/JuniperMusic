@@ -7,8 +7,12 @@ All notable changes to Juniper Music are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-31
+
 ### Added
 
+- Crossfade: songs now overlap.
+- AutoMix (beta, off by default): DJ-style transitions.
 - Pinned playlists with folders, and pinned artists.
 - Options to start with Windows and to keep running in the tray on close.
 - A list of pending scrobbles in the Last.fm tab.

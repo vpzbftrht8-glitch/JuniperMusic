@@ -1202,7 +1202,7 @@ fn AudioSettings() -> Element {
                     options: Normalization::ALL.into_iter().map(|mode| DropdownOption::new(mode.wire(), mode.label())).collect(),
                 }
             }
-            SettingRow { label: t("Плавный переход"), hint: t("Конец песни затихает, следующая нарастает. Песни не накладываются: ядро играет одну за раз."), dropdown: true,
+            SettingRow { label: t("Плавный переход"), hint: t("Конец песни накладывается на начало следующей."), dropdown: true,
                 Dropdown { label: t("Плавный переход"), value: player.settings.crossfade.to_string(),
                     change: move |value: String| if let Ok(seconds) = value.parse::<u8>() {
                         ui.settings(|s| s.crossfade = seconds.min(crate::model::CROSSFADE_MAX));
@@ -1213,6 +1213,8 @@ fn AudioSettings() -> Element {
                     }).collect(),
                 }
             }
+            Switch { label: t("AutoMix (бета)"), hint: t("Переход как у диджея: сводит песни в такт или меняет басы. Заменяет плавный переход; альбомы по порядку не трогает."),
+                checked: player.settings.automix, change: move |checked| ui.settings(|s| s.automix = checked) }
         }
         Group { title: t("Качество"),
             SettingRow { label: t("Качество потока"), hint: t("Действует со следующего трека или после перемотки."), dropdown: true,

@@ -32,3 +32,25 @@ jobs:
       # Tests also link dev-dependencies, so they can pass while the app itself does not build.
       - name: Build the app as a release does
         run: cargo check --release --locked
+
+  # The release builds the core from source, so it is built and tested here first.
+  core:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: native-core
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: native-core/go.mod
+          cache-dependency-path: native-core/go.sum
+      - name: Tests
+        shell: pwsh
+        run: |
+          $env:CGO_ENABLED = '1'
+          go test ./service ./player ./codec ./stream ./automix
+          if ($LASTEXITCODE) { throw 'Native Core tests failed.' }
+          go build ./cmd/amcore

@@ -178,6 +178,8 @@ func (s *Server) Call(ctx context.Context, r Request) (any, error) {
 		Percent     *float64 `json:"percent"`
 		Mode        string   `json:"mode"`
 		Quality     string   `json:"quality"`
+
+		Transition player.Transition `json:"transition"`
 	}
 	if len(r.Params) > 0 && json.Unmarshal(r.Params, &p) != nil {
 		return nil, errors.New("invalid")
@@ -188,7 +190,7 @@ func (s *Server) Call(ctx context.Context, r Request) (any, error) {
 		if codec.HasAAC {
 			formats = append(formats, "aac")
 		}
-		return map[string]any{"protocol": ProtocolVersion, "version": Version, "formats": formats, "liveRadio": codec.HasAAC, "embeddedAuth": true, "prepareTrack": true, "normalization": true, "devices": []string{"default"}}, nil
+		return map[string]any{"protocol": ProtocolVersion, "version": Version, "formats": formats, "liveRadio": codec.HasAAC, "embeddedAuth": true, "prepareTrack": true, "normalization": true, "transitions": true, "devices": []string{"default"}}, nil
 	case "doctor":
 		_, he := os.Stat(s.config.Native.Helper)
 		_, te := catalog.LoadTokens(s.config.Native.Profile)
@@ -223,11 +225,14 @@ func (s *Server) Call(ctx context.Context, r Request) (any, error) {
 		}
 		var e error
 		if r.Method == "play" {
-			e = s.player.PlayWithNext(ctx, p.TrackID, p.Position, q, p.NextTrackID)
+			e = s.player.PlayInto(ctx, p.TrackID, p.Position, q, p.NextTrackID, p.Transition)
 		} else {
 			e = s.player.Seek(ctx, p.Position, q)
 		}
 		return s.player.State(), e
+	case "next":
+		s.player.SetNext(p.TrackID, p.NextTrackID, p.Transition)
+		return true, nil
 	case "pause":
 		return true, s.player.Pause(true)
 	case "resume":

@@ -925,7 +925,7 @@ Apple Music не подтвердил изменение. Перед повто�
 В плейлист «{}»	Add to “{}”
 Страница релиза	Release page
 Плавный переход	Crossfade
-Конец песни затихает, следующая нарастает. Песни не накладываются: ядро играет одну за раз.	The end of a song fades out and the next one fades in. They do not overlap: the core plays one song at a time.
+Конец песни накладывается на начало следующей.	The end of a song overlaps the start of the next one.
 Выключен	Off
 Таймер сна: музыка остановлена.	Sleep timer: the music has stopped.
 Остановится в конце песни	Stops at the end of the song
@@ -1050,3 +1050,5 @@ Juniper Music открывается при входе в систему.	Junipe
 Отправляет в ListenBrainz текущий трек и историю прослушиваний.	Share your current track and listening history with ListenBrainz.
 Добавляет полупрозрачные панели и мягкую подсветку обложки.	Add translucent panels and soft lighting from the artwork.
 Сохраняет историю прослушиваний в вашем профиле Last.fm.	Save your listening history to Last.fm.
+AutoMix (бета)	AutoMix (beta)
+Переход как у диджея: сводит песни в такт или меняет басы. Заменяет плавный переход; альбомы по порядку не трогает.	DJ-style transitions: mixes songs on the beat or swaps their basses. Replaces the crossfade; albums played in order are left alone.

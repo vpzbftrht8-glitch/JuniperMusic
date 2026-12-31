@@ -307,6 +307,7 @@ fn App() -> Element {
                     playback = true;
                     player.receive(event);
                     queue |= previous != (player.generation, player.logged_playback);
+                    structural |= std::mem::take(&mut player.advanced);
                 }
                 player.retry_when_due();
                 let plugins = plugins::Host::sync(&mut player);

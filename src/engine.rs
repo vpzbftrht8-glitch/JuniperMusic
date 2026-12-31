@@ -5,7 +5,7 @@ use crate::{
     core::{AuthFields, AuthStage, AuthStatus, Core, CoreError, Doctor, Hello, ResolvedPaths},
     discord::{self, Presence},
     lyrics::{self, Lyrics, LyricsError},
-    model::{CorePaths, Playback, Quality, State, Track, app_data},
+    model::{CorePaths, Playback, Quality, State, Track, Transition, app_data},
     release, session,
 };
 use serde_json::{Value, json};
@@ -77,6 +77,8 @@ pub enum Event {
     Update(Result<Option<crate::update::Release>, crate::update::UpdateError>),
     UpdatePrepared(Result<(), crate::update::UpdateError>),
     NormalizationSupported(bool),
+    /// The core can overlap a song with the next one.
+    TransitionsSupported(bool),
     Playlists(u64, Result<Vec<catalog::Collection>, ApiError>),
     PlaylistSaved(u64, Result<Option<Box<catalog::Collection>>, ApiError>),
 }
@@ -89,6 +91,12 @@ pub enum Command {
     Connect(CorePaths, f32, bool),
     RetryCatalog,
     Prewarm(bool),
+    /// What now follows the song of this generation, and how it should be passed into.
+    Next {
+        generation: u64,
+        next: Option<Box<Track>>,
+        transition: Transition,
+    },
     Stop(u64),
     Authenticate,
     AuthCredentials {
@@ -116,6 +124,7 @@ pub enum Command {
         next: Option<Box<Track>>,
         position: u64,
         quality: Quality,
+        transition: Transition,
     },
     Warm(Track, Quality),
     /// Plays an Apple Music radio station through the core's `playRadio`.
@@ -242,6 +251,8 @@ struct Active {
     quality: Quality,
     /// A radio station: the core may report any song id, and the stream cannot seek.
     radio: bool,
+    /// Every song the core has been told may follow: it may pass into any of them.
+    told: Vec<String>,
 }
 
 struct Resolved {
@@ -250,6 +261,7 @@ struct Resolved {
     quality: Quality,
     result: Result<Track, ApiError>,
     next_id: Option<String>,
+    transition: Transition,
     /// `result` carries a station id for `playRadio` instead of a song.
     station: bool,
 }
@@ -298,6 +310,14 @@ struct Actor {
     auth: Option<JoinHandle<()>>,
     auth_stage: AuthStage,
     auth_cancelled: bool,
+}
+
+fn transition_params(transition: Transition) -> Option<Value> {
+    match transition {
+        Transition::None => None,
+        Transition::Crossfade(seconds) => Some(json!({ "mode": "crossfade", "seconds": seconds })),
+        Transition::AutoMix => Some(json!({ "mode": "automix" })),
+    }
 }
 
 /// Steps between volume changes of a fade.
@@ -439,6 +459,7 @@ impl Actor {
             | Command::AuthCancel => self.auth_command(command, auth_result).await,
             Command::Play { .. }
             | Command::PlayStation { .. }
+            | Command::Next { .. }
             | Command::Prewarm(_)
             | Command::Warm(..)
             | Command::Stop(_)
@@ -525,6 +546,7 @@ impl Actor {
                 next,
                 position,
                 quality,
+                transition,
             } => {
                 self.begin_play(generation);
                 if !self.supports(quality) {
@@ -560,6 +582,7 @@ impl Actor {
                                 quality,
                                 result,
                                 next_id,
+                                transition,
                                 station: false,
                             });
                         }));
@@ -570,6 +593,7 @@ impl Actor {
                             quality,
                             result: Ok(track),
                             next_id,
+                            transition,
                             station: false,
                         });
                     }
@@ -593,11 +617,13 @@ impl Actor {
                             ..Track::default()
                         }),
                         next_id: None,
+                        transition: Transition::None,
                         station: true,
                     }),
                     Err(message) => self.reject_play(generation, message).await,
                 }
             }
+            Command::Next { generation, next, transition } => self.send_next(generation, next, transition).await,
             Command::Prewarm(enabled) => {
                 self.prewarm = enabled;
                 if enabled {
@@ -1108,6 +1134,7 @@ impl Actor {
             }
         }
         self.events.send(Event::NormalizationSupported(hello.normalization));
+        self.events.send(Event::TransitionsSupported(hello.transitions));
         self.hello = Some(hello);
         let _: Value = core
             .rpc
@@ -1122,6 +1149,30 @@ impl Actor {
             });
         }
         Ok(())
+    }
+
+    /// Tells the core what now follows the playing song.
+    async fn send_next(&mut self, generation: u64, next: Option<Box<Track>>, transition: Transition) {
+        if !self.hello.as_ref().is_some_and(|hello| hello.transitions) {
+            return;
+        }
+        let store = self.catalog.as_ref().map(|catalog| catalog.store.clone());
+        let Some(active) = self.active.as_mut().filter(|active| active.generation == generation && !active.radio) else {
+            return;
+        };
+        let next = next
+            .filter(|next| next.in_catalog() && next.id != active.id && (next.store.is_empty() || Some(&next.store) == store.as_ref()))
+            .map(|next| next.id);
+        if let Some(next) = &next
+            && !active.told.contains(next)
+        {
+            active.told.push(next.clone());
+        }
+        let mut params = json!({ "trackId": active.id, "nextTrackId": next.unwrap_or_default() });
+        if let Some(transition) = transition_params(transition) {
+            params["transition"] = transition;
+        }
+        self.notify_control("next", Some(params)).await;
     }
 
     fn warm(&mut self, params: Option<Value>) {
@@ -1391,8 +1442,11 @@ impl Actor {
             ("playRadio", crate::radio::play_params(&track.id))
         } else {
             let mut params = json!({ "trackId": track.id, "position": play.position, "quality": play.quality.wire() });
-            if let Some(next) = play.next_id {
+            if let Some(next) = &play.next_id {
                 params["nextTrackId"] = json!(next);
+            }
+            if let Some(transition) = transition_params(play.transition) {
+                params["transition"] = transition;
             }
             ("play", params)
         };
@@ -1407,6 +1461,7 @@ impl Actor {
             id: track.id,
             quality: play.quality,
             radio: play.station,
+            told: play.next_id.into_iter().collect(),
         };
         self.starting_audio = Some(tokio::spawn(async move {
             let result = if method == "playRadio" {
@@ -1468,11 +1523,20 @@ impl Actor {
             self.handle_control_error(CoreError::Pipe).await;
             return;
         }
-        let Some(active) = &self.active else { return };
-        if matches!(self.state.status, Playback::Ended | Playback::Error) {
+        if self.active.is_none() || matches!(self.state.status, Playback::Ended | Playback::Error) {
             return;
         }
-        match core.rpc.call::<State>("state", None).await {
+        let state = core.rpc.call::<State>("state", None).await;
+        let Some(active) = &mut self.active else { return };
+        // The core passed into the next song by itself.
+        if let Ok(state) = &state
+            && state.track_id != active.id
+            && active.told.contains(&state.track_id)
+        {
+            active.id = state.track_id.clone();
+            active.told.clear();
+        }
+        match state {
             Ok(state) if active.radio || state.track_id == active.id => {
                 if !active.radio && state.format.as_ref().is_some_and(|f| !expected_codec(&active.id, active.quality, &f.codec)) {
                     let generation = active.generation;
@@ -1656,7 +1720,7 @@ mod tests {
         let mut actor = Actor::new(Events { tx, wake: Arc::new(|| {}) });
         let resolved = |generation: u64| Resolved {
             generation, position: 0, quality: Quality::Lossless, station: false,
-            result: Ok(Track { id: generation.to_string(), ..Track::default() }), next_id: None,
+            result: Ok(Track { id: generation.to_string(), ..Track::default() }), next_id: None, transition: Transition::None,
         };
         for id in 2..=250 {
             actor.begin_play(id);
@@ -1665,7 +1729,7 @@ mod tests {
         actor.queue_play(resolved(3));
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         runtime.block_on(actor.finish_start_play(StartedAudio {
-            playback: Active { generation: 1, id: "1".into(), quality: Quality::Lossless, radio: false },
+            playback: Active { generation: 1, id: "1".into(), quality: Quality::Lossless, radio: false, told: Vec::new() },
             result: Err(CoreError::Timeout),
         }));
         assert!(rx.try_recv().is_err());
@@ -1673,7 +1737,7 @@ mod tests {
         assert_eq!(actor.queued_audio.as_ref().map(|p| p.generation), Some(250));
         // Even a stale request must report an actual loss of transport.
         runtime.block_on(actor.finish_start_play(StartedAudio {
-            playback: Active { generation: 1, id: "1".into(), quality: Quality::Lossless, radio: false },
+            playback: Active { generation: 1, id: "1".into(), quality: Quality::Lossless, radio: false, told: Vec::new() },
             result: Err(CoreError::Pipe),
         }));
         assert!(matches!(rx.try_recv(), Ok(Event::Connection(Connection::Fault(CoreError::Pipe)))));

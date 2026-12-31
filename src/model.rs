@@ -580,6 +580,18 @@ pub struct State {
     pub format: Option<AudioFormat>,
     pub output_rate: Option<f64>,
     pub error: Option<String>,
+    /// The core has the way into the next song ready: "crossfade" or "automix".
+    pub transition: Option<String>,
+}
+
+/// How the playing song passes into the next one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Transition {
+    #[default]
+    None,
+    /// The two songs overlap for this many seconds.
+    Crossfade(u8),
+    AutoMix,
 }
 
 #[derive(Default)]
@@ -1139,6 +1151,8 @@ pub struct Settings {
     pub volume: f32,
     /// Seconds over which a song fades out and the next fades in; 0 turns it off.
     pub crossfade: u8,
+    /// Beta: DJ-style transitions chosen from the two songs, instead of the crossfade.
+    pub automix: bool,
     pub normalization: Normalization,
     pub quality: Quality,
     pub repeat: Repeat,
@@ -1195,6 +1209,7 @@ impl Default for Settings {
             region: String::new(),
             volume: 25.0,
             crossfade: 0,
+            automix: false,
             normalization: Normalization::Off,
             quality: Quality::default(),
             repeat: Repeat::default(),
