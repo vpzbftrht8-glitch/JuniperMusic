@@ -59,7 +59,7 @@ func check(t *testing.T, name string, tail, head *Audio, x Transition) {
 
 func TestMatchingTemposAreMixedOnTheBeat(t *testing.T) {
 	tail, head := song(120, 120, 0, 0), song(120, 124, 0, 0)
-	x, ok := Auto(tail, head, 200)
+	x, ok := Auto(tail, head, 200, nil, nil)
 	if !ok || x.Kind != "beat" {
 		t.Fatal(ok, x.Kind)
 	}
@@ -68,7 +68,7 @@ func TestMatchingTemposAreMixedOnTheBeat(t *testing.T) {
 
 func TestFarTemposChangeBasses(t *testing.T) {
 	tail, head := song(120, 92, 0, 0), song(120, 140, 0, 0)
-	x, ok := Auto(tail, head, 200)
+	x, ok := Auto(tail, head, 200, nil, nil)
 	if !ok || x.Kind != "bass" {
 		t.Fatal(ok, x.Kind)
 	}
@@ -90,4 +90,17 @@ func TestCrossfade(t *testing.T) {
 		t.Fatal(ok, len(x.Mix)/2)
 	}
 	check(t, "crossfade", tail, head, x)
+}
+
+// Two voices do not sing over each other for long: no six seconds of swapping basses.
+func TestTwoVoicesGetAShortCrossfade(t *testing.T) {
+	tail, head := song(120, 92, 0, 0), song(120, 140, 0, 0)
+	voice := Voice{{0, 200}}
+	x, ok := Auto(tail, head, 200, voice, voice)
+	if !ok || x.Kind != "crossfade" {
+		t.Fatal(ok, x.Kind)
+	}
+	if x, _ := Auto(tail, head, 200, voice, nil); x.Kind != "bass" {
+		t.Fatal("one voice alone changes nothing", x.Kind)
+	}
 }

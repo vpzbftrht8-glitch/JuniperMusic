@@ -180,6 +180,7 @@ func (s *Server) Call(ctx context.Context, r Request) (any, error) {
 		Quality     string   `json:"quality"`
 
 		Transition player.Transition `json:"transition"`
+		Vocals     [][2]int64        `json:"vocals"`
 	}
 	if len(r.Params) > 0 && json.Unmarshal(r.Params, &p) != nil {
 		return nil, errors.New("invalid")
@@ -232,6 +233,9 @@ func (s *Server) Call(ctx context.Context, r Request) (any, error) {
 		return s.player.State(), e
 	case "next":
 		s.player.SetNext(p.TrackID, p.NextTrackID, p.Transition)
+		return true, nil
+	case "vocals":
+		s.player.SetVocals(p.TrackID, p.Vocals)
 		return true, nil
 	case "pause":
 		return true, s.player.Pause(true)

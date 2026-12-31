@@ -42,6 +42,38 @@ func (t Transition) valid() Transition {
 	return Transition{}
 }
 
+// errJumped says a seek took the output away from a write.
+var errJumped = errors.New("seek")
+
+// jump seeks inside the audio already decoded, which needs no new download. It reports
+// false when the song has to be started again instead.
+func (p *Player) jump(ms int64, quality string) bool {
+	p.mu.Lock()
+	j := p.job
+	// A mix being written, or heard but not yet switched to, is left to finish.
+	if j == nil || !j.seekable || j.committed || j.change != nil || j.quality != quality || j.sink == nil && j.jumpTo == nil {
+		p.mu.Unlock()
+		return false
+	}
+	d, rate := j.playing, int64(j.rate)
+	frame := (ms - d.start) * rate / 1000
+	if ms < d.start || frame >= d.buf.total() {
+		p.mu.Unlock()
+		return false
+	}
+	old := j.sink
+	if old != nil {
+		j.old, j.sink = old, nil
+	}
+	j.jumpTo, j.offset = &frame, d.start+frame*1000/rate
+	p.state.Position = j.offset
+	p.mu.Unlock()
+	if old != nil {
+		old.Abort()
+	}
+	return true
+}
+
 // deck is one song being decoded into memory.
 type deck struct {
 	id       string
@@ -113,7 +145,7 @@ func (p *Player) decode(ctx context.Context, d *deck, input decoding, keys Keys,
 			resample = newResampler(f.SampleRate, d.stored.SampleRate)
 			d.stored.Bits = 32
 		}
-		d.buf.shape(int(d.stored.Channels)*int(d.stored.Bits/8), automix.TailSeconds*int64(d.stored.SampleRate))
+		d.buf.shape(int(d.stored.Channels) * int(d.stored.Bits/8))
 		return nil
 	}, func(pcm []byte) error {
 		target := p.targetLUFS.Load()
@@ -256,8 +288,13 @@ func (p *Player) playThrough(j *job, resolver Resolver, id, quality string, inpu
 	plannerCtx, stopPlanner := context.WithCancel(ctx)
 	planner := make(chan struct{})
 	p.mu.Lock()
-	j.playing = playing
+	j.playing, j.seekable = playing, true
 	p.mu.Unlock()
+	defer func() {
+		p.mu.Lock()
+		j.seekable = false
+		p.mu.Unlock()
+	}()
 	signal(j.changed)
 	go func() {
 		defer close(planner)
@@ -277,9 +314,30 @@ func (p *Player) playThrough(j *job, resolver Resolver, id, quality string, inpu
 	var position int64 // frame of the playing song
 	for {
 		p.mu.Lock()
+		if to := j.jumpTo; to != nil {
+			// A seek: throw away what the output holds and go on from there in a new one.
+			old := j.old
+			position, j.jumpTo, j.old, j.frames = *to, nil, nil, 0
+			p.mu.Unlock()
+			if old != nil {
+				old.Close()
+			}
+			if err := p.openOutput(j, sink); err != nil {
+				return "", err
+			}
+			p.mu.Lock()
+			p.state.Format = &playing.source
+			p.mu.Unlock()
+			continue
+		}
 		plan := j.plan
 		if plan != nil && (plan.wish != (wish{playing, j.nextID, j.transition}) || position > plan.cut) {
 			plan = nil
+		}
+		// A seek past the start of the mix leaves this song to end by itself.
+		p.state.Transition = ""
+		if plan != nil {
+			p.state.Transition = plan.wish.transition.Mode
 		}
 		commit := plan != nil && position == plan.cut
 		if commit {
@@ -296,6 +354,7 @@ func (p *Player) playThrough(j *job, resolver Resolver, id, quality string, inpu
 			p.mu.Unlock()
 			for data := plan.mix; len(data) > 0; {
 				n := min(len(data), block*width)
+				// No seek is taken while the mix is written.
 				if err := p.writeOutput(j, sink, data[:n]); err != nil {
 					return "", err
 				}
@@ -321,11 +380,21 @@ func (p *Player) playThrough(j *job, resolver Resolver, id, quality string, inpu
 			most = min(most, plan.cut-position)
 		}
 		data, err := playing.buf.next(ctx, position, most)
-		if err != nil || data == nil {
+		if err != nil {
 			return playing.id, err
 		}
+		if data == nil {
+			p.mu.Lock()
+			again := j.jumpTo != nil
+			j.seekable = again
+			p.mu.Unlock()
+			if again {
+				continue
+			}
+			return playing.id, nil
+		}
 		position += int64(len(data) / playing.buf.width)
-		if err := p.writeOutput(j, sink, widen(data, playing.stored.Bits)); err != nil {
+		if err := p.writeOutput(j, sink, widen(data, playing.stored.Bits)); err != nil && !errors.Is(err, errJumped) {
 			return "", err
 		}
 	}
@@ -420,6 +489,10 @@ func (p *Player) prepare(ctx context.Context, resolver Resolver, quality string,
 	if err != nil {
 		return nil, err
 	}
+	var voices [2]singing
+	if w.transition.Mode == "automix" {
+		voices = p.waitVoices(ctx, w.playing.id, w.next)
+	}
 	rate := int64(sink.SampleRate)
 	// The deck outlives this preparation: it is played after the transition. Until then it
 	// ends with the preparation.
@@ -436,7 +509,7 @@ func (p *Player) prepare(ctx context.Context, resolver Resolver, quality string,
 	frames, err := next.buf.wait(ctx, automix.HeadSeconds*rate)
 	var plan *planned
 	if err == nil {
-		plan = render(w, next, frames, rate)
+		plan = render(w, next, frames, rate, voices)
 	}
 	if plan == nil || !stopWithAttempt() {
 		next.stop()
@@ -459,7 +532,7 @@ func (p *Player) prepareSong(ctx context.Context, resolver Resolver, id, quality
 	return input, media.DurationMs, nil
 }
 
-func render(w wish, next *deck, frames, rate int64) *planned {
+func render(w wish, next *deck, frames, rate int64, voices [2]singing) *planned {
 	total := w.playing.buf.total()
 	from := max(0, total-automix.TailSeconds*rate)
 	before := w.playing.buf.bytes(from, total)
@@ -474,7 +547,8 @@ func render(w wish, next *deck, frames, rate int64) *planned {
 	if w.transition.Mode == "crossfade" {
 		t, ok = automix.Crossfade(tail, head, w.transition.Seconds)
 	} else {
-		t, ok = automix.Auto(tail, head, float64(next.duration)/1000)
+		start := float64(w.playing.start)/1000 + float64(from)/float64(rate)
+		t, ok = automix.Auto(tail, head, float64(next.duration)/1000, voices[0].voice(start), voices[1].voice(0))
 	}
 	if !ok {
 		return nil

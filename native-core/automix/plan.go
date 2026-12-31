@@ -80,7 +80,7 @@ var (
 	daring  = Limits{0.55, 0.12, 0} // used now and then by the experiments
 )
 
-func choose(l Limits, e Ends, ga, gb Grid) Plan {
+func choose(l Limits, e Ends, ga, gb Grid, va, vb Voice) Plan {
 	p := Plan{Kind: "fade", A: ga, B: gb}
 	why := func(f string, args ...any) { p.Why = append(p.Why, fmt.Sprintf(f, args...)) }
 	// A plain crossfade: A leaves where it stops going and B arrives where it gets going.
@@ -155,7 +155,10 @@ func choose(l Limits, e Ends, ga, gb Grid) Plan {
 			}
 		}
 		fits := out >= 0 && out+n < len(ga.Beats) && jb+n < len(gb.Beats)
-		if fits {
+		bothSing := fits && va.sung(ga.Beats[out], ga.Beats[out+n]) > 2 && vb.sung(gb.Beats[jb], gb.Beats[jb+n]) > 2
+		if bothSing && n > 8 {
+			why("oba utwory śpiewają w tym miejscu, więc przejście jest krótsze")
+		} else if fits {
 			p.Kind, p.Beats, p.OutA, p.InB = "beat", n, out, jb
 			p.Cut = math.Max(0, e.AudibleA-ga.Beats[out+n])
 			p.Skip = math.Max(0, gb.Beats[jb]-e.StartB)

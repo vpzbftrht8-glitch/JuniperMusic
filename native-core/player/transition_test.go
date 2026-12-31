@@ -245,3 +245,57 @@ func TestLateChangeGetsNoAutoMix(t *testing.T) {
 		t.Fatal(j.transition)
 	}
 }
+
+func TestSeekInTheDecodedSongReopensOnlyTheOutput(t *testing.T) {
+	var outputs []*tape
+	var mu sync.Mutex
+	p := New(Config{OpenOutput: func(codec.Format, float32) (Output, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		limit := 0
+		if len(outputs) == 0 {
+			limit = 5 * testRate
+		}
+		outputs = append(outputs, newTape(limit))
+		return outputs[len(outputs)-1], nil
+	}})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	j := &job{ctx: ctx, cancel: cancel, done: make(chan struct{}), transition: Transition{"crossfade", 4},
+		changed: make(chan struct{}, 1), quality: "lossless"}
+	p.job = j
+	p.state = State{Status: "buffering", TrackID: "1", Duration: 40000, Volume: 100}
+	result := make(chan error, 1)
+	go func() {
+		_, err := p.playThrough(j, nil, "1", "lossless", square{seconds: 40, level: 16000}, nil, 40000)
+		result <- err
+	}()
+	s := &session{p: p, j: j}
+	s.until(t, "the whole song", func() bool {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		return j.playing != nil && j.playing.buf.total() == 40*testRate && j.frames >= 5*testRate
+	})
+	if p.jump(30000, "aac") || p.jump(50000, "lossless") {
+		t.Fatal("jumped where only a new start would do")
+	}
+	if !p.jump(30000, "lossless") {
+		t.Fatal("did not jump")
+	}
+	select {
+	case err := <-result:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("did not end")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(outputs) != 2 || math.Abs(outputs[1].Position()-10) > 0.01 {
+		t.Fatal(len(outputs), outputs[len(outputs)-1].Position())
+	}
+	if state := p.State(); state.Position != 40000 {
+		t.Fatal(state.Position)
+	}
+}

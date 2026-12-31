@@ -26,6 +26,25 @@ impl Lyrics {
         }
     }
 
+    /// Where the song is sung, in milliseconds, or `None` when the lyrics do not say.
+    /// AutoMix uses it to keep two voices from talking over each other.
+    pub fn sung(&self) -> Option<Vec<[u64; 2]>> {
+        let lines = match &self.content {
+            LyricsContent::Timed(lines) => lines,
+            LyricsContent::Instrumental => return Some(Vec::new()),
+            LyricsContent::Plain(_) | LyricsContent::Static(_) => return None,
+        };
+        let spans = lines.iter().enumerate().filter(|(_, line)| !line.text.trim().is_empty()).map(|(index, line)| {
+            // A line without an end lasts until the next one, but not through a long break.
+            let end = line.end.or_else(|| line.words.last().and_then(|word| word.end)).unwrap_or_else(|| {
+                let next = lines.get(index + 1).map_or(u64::MAX, |next| next.time);
+                next.min(line.time + 6000)
+            });
+            [line.time, end.max(line.time)]
+        });
+        Some(spans.collect())
+    }
+
     fn precision(&self) -> u8 {
         match &self.content {
             LyricsContent::Timed(lines) if lines.iter().any(|line| !line.words.is_empty()) => 3,
@@ -782,5 +801,19 @@ mod tests {
         )
         .unwrap();
         assert!(preferred.credits.provider == Provider::AppleMusic);
+    }
+}
+
+#[cfg(test)]
+mod sung_tests {
+    use super::*;
+
+    #[test]
+    fn timed_lyrics_say_where_a_song_is_sung() {
+        let line = |time, end, text: &str| Line { time, end, text: text.to_owned(), ..Line::default() };
+        let lines = vec![line(1000, Some(3000), "a"), line(5000, None, "b"), line(20_000, None, ""), line(30_000, None, "c")];
+        let lyrics = Lyrics::new(LyricsContent::Timed(lines), Provider::default());
+        assert_eq!(lyrics.sung(), Some(vec![[1000, 3000], [5000, 11_000], [30_000, 36_000]]));
+        assert_eq!(Lyrics::new(LyricsContent::Plain("a".to_owned()), Provider::default()).sung(), None);
     }
 }

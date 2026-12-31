@@ -316,6 +316,8 @@ pub(super) struct Player {
     /// for this generation: it may pass into any of them.
     transition_sent: (Option<String>, Transition),
     told_next: Vec<Track>,
+    /// Songs whose lyrics were already asked for, for AutoMix.
+    vocals_asked: std::collections::VecDeque<String>,
     /// Set when the core passed into the next song, for the interface to redraw.
     pub(super) advanced: bool,
     pub(super) state: State,
@@ -437,6 +439,7 @@ impl Player {
             transitions_supported: false,
             transition_sent: (None, Transition::None),
             told_next: Vec::new(),
+            vocals_asked: std::collections::VecDeque::new(),
             advanced: false,
             state: State::default(),
             synced: Instant::now(),
@@ -1406,6 +1409,7 @@ impl Player {
         let (next, transition) = self.following(&track);
         self.transition_sent = (next.as_ref().map(|next| next.id.clone()), transition);
         self.told_next = next.iter().cloned().collect();
+        self.tell_vocals(&track, next.as_ref(), transition);
         self.send(Command::Play {
             generation: self.generation,
             track,
@@ -2175,6 +2179,23 @@ impl Player {
         }
     }
 
+    /// Lets the core know where two songs are sung before it mixes them.
+    fn tell_vocals(&mut self, current: &Track, next: Option<&Track>, transition: Transition) {
+        if transition != Transition::AutoMix {
+            return;
+        }
+        for track in [Some(current), next].into_iter().flatten() {
+            if self.vocals_asked.contains(&track.id) {
+                continue;
+            }
+            self.vocals_asked.push_back(track.id.clone());
+            if self.vocals_asked.len() > 32 {
+                self.vocals_asked.pop_front();
+            }
+            self.send(Command::Vocals(Box::new(track.clone()), self.settings.spicy_lyrics));
+        }
+    }
+
     /// Keeps the core's idea of the next song up to date with the queue and the settings.
     fn sync_transition(&mut self) {
         if self.radio.is_some() || !matches!(self.state.status, Playback::Playing | Playback::Paused) {
@@ -2187,6 +2208,7 @@ impl Player {
             return;
         }
         self.transition_sent = wanted;
+        self.tell_vocals(&current, next.as_ref(), transition);
         if let Some(next) = &next
             && !self.told_next.iter().any(|told| told.id == next.id)
         {

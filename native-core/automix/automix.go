@@ -31,9 +31,9 @@ func Crossfade(tail, head *Audio, seconds float64) (Transition, bool) {
 
 // Auto picks the transition that suits the two songs: a mix on the beat when both have a
 // clear rhythm and close tempos, otherwise a crossfade in which the basses change places.
-// headLength is the length of the whole second song. It returns false when nothing would
-// sound better than leaving the songs as they are.
-func Auto(tail, head *Audio, headLength float64) (Transition, bool) {
+// headLength is the length of the whole second song, and the voices say where each is
+// sung. It returns false when nothing would sound better than leaving the songs as they are.
+func Auto(tail, head *Audio, headLength float64, voiceA, voiceB Voice) (Transition, bool) {
 	if !enough(tail, head) {
 		return Transition{}, false
 	}
@@ -42,20 +42,45 @@ func Auto(tail, head *Audio, headLength float64) (Transition, bool) {
 	from := math.Max(0, e.FullB-12)
 	gb := analyze(head, from, from+60)
 	for _, limits := range []Limits{careful, daring} {
-		if p := choose(limits, e, ga, gb); p.Kind == "beat" {
+		if p := choose(limits, e, ga, gb, voiceA, voiceB); p.Kind == "beat" {
 			if r := mixBeat(tail, head, p); !hole(r) {
 				return take("beat", r)
 			}
 		}
 	}
 	entry := math.Max(e.StartB, e.FullB)
-	if r := mixBass(tail, head, e.OutA, entry); !hole(r) {
-		return take("bass", r)
+	// Two voices over six seconds are worse than a short crossfade.
+	clash := voiceA.sung(e.OutA-6, e.OutA) > 1.5 && voiceB.sung(entry, entry+6) > 1.5
+	if !clash {
+		if r := mixBass(tail, head, e.OutA, entry); !hole(r) {
+			return take("bass", r)
+		}
 	}
 	if r := mixShort(tail, head, e.OutA, entry, 2); !hole(r) {
 		return take("crossfade", r)
 	}
+	if clash {
+		if r := mixBass(tail, head, e.OutA, entry); !hole(r) {
+			return take("bass", r)
+		}
+	}
 	return Transition{}, false
+}
+
+// Voice is where a song is sung, in seconds of the audio given. It is empty when that is
+// not known.
+type Voice []Span
+
+// Span is a stretch of singing.
+type Span struct{ From, To float64 }
+
+// sung is how many of the seconds [from, to) have a voice.
+func (v Voice) sung(from, to float64) float64 {
+	var s float64
+	for _, p := range v {
+		s += math.Max(0, math.Min(to, p.To)-math.Max(from, p.From))
+	}
+	return math.Min(s, to-from)
 }
 
 func length(a *Audio) float64 { return float64(a.Frames()) / float64(a.Rate) }

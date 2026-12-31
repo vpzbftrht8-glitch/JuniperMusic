@@ -91,6 +91,8 @@ pub enum Command {
     Connect(CorePaths, f32, bool),
     RetryCatalog,
     Prewarm(bool),
+    /// Asks for the lyrics of a song AutoMix may mix, and tells the core where it is sung.
+    Vocals(Box<Track>, crate::lyrics::SpicyMode),
     /// What now follows the song of this generation, and how it should be passed into.
     Next {
         generation: u64,
@@ -469,6 +471,7 @@ impl Actor {
             | Command::Normalization(_)
             | Command::Fade { .. } => self.playback_command(command, resolved).await,
             Command::Lyrics(..)
+            | Command::Vocals(..)
             | Command::CoverTone(_) => self.lyrics_command(command),
             Command::Page(..)
             | Command::Search(..)
@@ -731,6 +734,16 @@ impl Actor {
                         events.send(Event::Lyrics(id, result));
                     }));
                 }
+            }
+            Command::Vocals(track, mode) => {
+                let Some(rpc) = self.core.as_ref().map(|core| core.rpc.clone()) else { return };
+                let catalog = self.catalog.clone();
+                tokio::spawn(async move {
+                    let sung = lyrics::fetch(&track, catalog.as_deref(), mode).await.ok().and_then(|lyrics| lyrics.sung());
+                    let params = json!({ "trackId": track.id, "vocals": sung.unwrap_or_default() });
+                    // Without it AutoMix only goes by the sound.
+                    let _ = rpc.call::<Value>("vocals", Some(params)).await;
+                });
             }
             Command::CoverTone(template) => {
                 abort(&mut self.cover_tone);

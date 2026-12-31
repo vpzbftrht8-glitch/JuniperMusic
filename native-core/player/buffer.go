@@ -9,7 +9,8 @@ import (
 )
 
 // pcmBuffer holds the decoded audio of one song between its decoder and the output, so
-// that the end of a song and the start of the next can be read before they are heard.
+// that the end of a song and the start of the next can be read before they are heard,
+// and any place in it can be gone back to.
 type pcmBuffer struct {
 	mu     sync.Mutex
 	wake   *sync.Cond
@@ -18,7 +19,6 @@ type pcmBuffer struct {
 	frames int64 // appended so far
 	read   int64 // the output got this far
 	ahead  int64 // the most the decoder may be ahead of the output; 0: no limit
-	keep   int64 // frames at the end that stay readable after they were played
 	done   bool
 	err    error
 }
@@ -34,11 +34,11 @@ func newBuffer(width int, ahead int64) *pcmBuffer {
 	return b
 }
 
-// shape sets the frame size and how much of the end is kept, before the first append.
-func (b *pcmBuffer) shape(width int, keep int64) {
+// shape sets the frame size, before the first append.
+func (b *pcmBuffer) shape(width int) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.width, b.keep = width, keep
+	b.width = width
 }
 
 func (b *pcmBuffer) total() int64 {
@@ -118,16 +118,6 @@ func (b *pcmBuffer) next(ctx context.Context, at, most int64) ([]byte, error) {
 		data = data[:int(most)*b.width]
 	}
 	b.read = at + int64(len(data)/b.width)
-	// Played audio goes back to the system, except the end that a transition may read.
-	drop := 0
-	for drop < i {
-		end := b.chunks[drop].first + int64(len(b.chunks[drop].data)/b.width)
-		if end > b.frames-b.keep {
-			break
-		}
-		drop++
-	}
-	b.chunks = slices.Delete(b.chunks, 0, drop)
 	b.wake.Broadcast()
 	return data, nil
 }

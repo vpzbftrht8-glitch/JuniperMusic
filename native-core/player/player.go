@@ -76,6 +76,11 @@ type job struct {
 	change    *change
 	into      string // the song being written into, while committed
 	later     *wish  // what was asked to follow it
+	// A seek inside the decoded audio: the frame to go to and the output to close.
+	quality  string
+	seekable bool
+	jumpTo   *int64
+	old      Output
 }
 type preparedTrack struct {
 	id, quality string
@@ -109,6 +114,9 @@ type Player struct {
 	targetLUFS  atomic.Int32
 	loudness    loudnessCache // accessed only by the single active song decoder
 	upload      *downloadedUpload
+	// Where songs are sung, for AutoMix; vocalsSet is closed when more arrives.
+	vocals    map[string]singing
+	vocalsSet chan struct{}
 	// openSong stands in for the download of a next song in tests.
 	openSong func(context.Context, Resolver, string, string) (decoding, int64, error)
 }
@@ -313,7 +321,7 @@ func (p *Player) playLocked(ctx context.Context, id string, position int64, qual
 	child, cancel := context.WithCancel(ctx)
 	transition = transition.valid()
 	j := &job{ctx: child, cancel: cancel, done: make(chan struct{}), offset: position, nextID: nextID,
-		transition: transition, asked: wish{next: nextID, transition: transition}, changed: make(chan struct{}, 1)}
+		transition: transition, asked: wish{next: nextID, transition: transition}, changed: make(chan struct{}, 1), quality: quality}
 	p.mu.Lock()
 	var ahead *preparedTrack
 	if a := p.ahead; a != nil {
@@ -676,10 +684,22 @@ func (p *Player) writeOutput(j *job, format codec.Format, pcm []byte) error {
 	if err := j.ctx.Err(); err != nil {
 		return err
 	}
-	if err := j.sink.Write(pcm); err != nil {
+	p.mu.Lock()
+	sink, jumped := j.sink, j.jumpTo != nil
+	p.mu.Unlock()
+	if jumped || sink == nil {
+		return errJumped
+	}
+	err := sink.Write(pcm)
+	p.mu.Lock()
+	if j.jumpTo != nil {
+		p.mu.Unlock()
+		return errJumped
+	}
+	if err != nil {
+		p.mu.Unlock()
 		return err
 	}
-	p.mu.Lock()
 	j.frames += int64(len(pcm)) / (int64(format.Channels) * int64(format.Bits/8))
 	if j.frames > 0 && p.state.Status == "buffering" {
 		p.state.Status = "playing"
@@ -692,6 +712,10 @@ func (p *Player) finishJob(j *job, err error) {
 	p.mu.Lock()
 	p.applyChange(j, err == nil && j.ctx.Err() == nil)
 	p.state.Transition = ""
+	if j.old != nil {
+		defer j.old.Close()
+		j.old = nil
+	}
 	sink := j.sink
 	if sink != nil {
 		if output, ok := sink.(interface{ Stats() audio.Stats }); ok {
@@ -804,6 +828,9 @@ func (p *Player) seekLocked(ctx context.Context, ms int64, quality string) error
 		nextID, transition = p.job.asked.next, p.job.asked.transition
 	}
 	p.mu.Unlock()
+	if s.Status != "ended" && s.Status != "error" && p.jump(ms, quality) {
+		return nil
+	}
 	return p.playLocked(ctx, s.TrackID, ms, quality, nextID, s.Status == "paused", transition)
 }
 func (p *Player) Stop() {
