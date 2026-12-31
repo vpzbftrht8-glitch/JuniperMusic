@@ -290,6 +290,8 @@ impl Glyph {
     }
 }
 
+#[cfg_attr(not(windows), allow(unused_imports))]
+pub(super) use platform::{on_window_hidden, on_window_shown};
 pub(super) use platform::{set_app_id, update, use_system_media};
 
 #[cfg(windows)]
