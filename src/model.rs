@@ -155,9 +155,44 @@ pub struct Queue {
     /// The whole list that was started (an album, a playlist), for Repeat All to go round.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     context: Vec<Track>,
+    /// Storefront, then a withdrawn catalog ID, to the ID its song has now.
+    #[serde(skip_serializing_if = "HashMap::is_empty")]
+    replaced: HashMap<String, HashMap<String, String>>,
 }
 
 impl Queue {
+    /// The ID to play `track` by.
+    pub fn playback_id<'a>(&'a self, track: &'a Track) -> &'a str {
+        self.replaced.get(&track.store).and_then(|ids| ids.get(&track.id)).map_or(&track.id, String::as_str)
+    }
+
+    /// Remembers the new ID and puts it into what plays, what comes and what played.
+    pub fn relink(&mut self, store: &str, old: &str, new: &str) -> bool {
+        let numeric = |id: &str| !id.is_empty() && id.len() <= 24 && id.bytes().all(|byte| byte.is_ascii_digit());
+        if old == new || !numeric(old) || !numeric(new) {
+            return false;
+        }
+        let ids = self.replaced.entry(store.to_owned()).or_default();
+        // Never in a circle.
+        if ids.contains_key(new) {
+            return false;
+        }
+        for previous in ids.values_mut().filter(|id| *id == old) {
+            new.clone_into(previous);
+        }
+        if ids.len() >= 512 && let Some(first) = ids.keys().next().cloned() {
+            ids.remove(&first);
+        }
+        ids.insert(old.to_owned(), new.to_owned());
+        for track in self.current.iter_mut().chain(&mut self.upcoming).chain(&mut self.history).chain(&mut self.context) {
+            if track.store == store && track.id == old {
+                new.clone_into(&mut track.id);
+                track.url = None;
+            }
+        }
+        true
+    }
+
     /// The listener's own queue, with each song's place in `upcoming`.
     pub fn own(&self) -> impl Iterator<Item = (usize, &Track)> {
         self.upcoming.iter().enumerate().filter(|(_, track)| track.queued)

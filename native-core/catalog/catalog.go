@@ -90,6 +90,9 @@ func (c *Client) Get(ctx context.Context, raw string, authenticated bool) ([]byt
 	if response.StatusCode == 401 || response.StatusCode == 403 {
 		return nil, errors.New("signIn")
 	}
+	if response.StatusCode == http.StatusNotFound || response.StatusCode == http.StatusGone {
+		return nil, errMissing
+	}
 	if response.StatusCode != 200 {
 		return nil, errors.New("catalog unavailable")
 	}
@@ -109,6 +112,14 @@ func (c *Client) API(ctx context.Context, path string, out any) error {
 	}
 	return nil
 }
+
+var (
+	// A missing resource reads like any other failure unless it is a song's.
+	errMissing = errors.New("catalog unavailable")
+	// ErrTrackUnavailable says the catalog no longer has the song: the app then looks
+	// for its new ID. A missing file on the CDN never means this.
+	ErrTrackUnavailable = errors.New("track unavailable")
+)
 
 var storefrontID = regexp.MustCompile(`^[a-z]{2}$`)
 
@@ -183,7 +194,11 @@ func (c *Client) Resolve(ctx context.Context, id, quality string) (Plan, error) 
 			} `json:"attributes"`
 		} `json:"data"`
 	}
-	if e = c.API(ctx, "catalog/"+sf+"/songs/"+id+"?extend=extendedAssetUrls", &v); e != nil {
+	e = c.API(ctx, "catalog/"+sf+"/songs/"+id+"?extend=extendedAssetUrls", &v)
+	if errors.Is(e, errMissing) || (e == nil && len(v.Data) == 0) {
+		return p, ErrTrackUnavailable
+	}
+	if e != nil {
 		return p, e
 	}
 	if len(v.Data) != 1 || v.Data[0].Attributes.Assets.HLS == "" {

@@ -72,6 +72,7 @@ pub enum CoreError {
     Setup,
     Unsupported,
     Busy,
+    TrackUnavailable,
     Unavailable,
 }
 
@@ -83,6 +84,7 @@ impl CoreError {
             "setup" => Self::Setup,
             "unsupported" => Self::Unsupported,
             "busy" => Self::Busy,
+            "trackUnavailable" => Self::TrackUnavailable,
             "invalid" => Self::Protocol,
             _ => Self::Unavailable,
         }
@@ -90,6 +92,7 @@ impl CoreError {
 
     pub fn message(self) -> &'static str {
         match self {
+            Self::TrackUnavailable => t("Эта запись недоступна в каталоге Apple Music для вашего региона."),
             Self::Missing => t("Укажите путь к amcore.exe версии 0.2.0 в настройках."),
             Self::Download => {
                 t("Не удалось загрузить Native Core с GitHub. Проверьте сеть или укажите путь к установленному ядру.")

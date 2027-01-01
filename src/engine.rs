@@ -55,6 +55,8 @@ pub enum Event {
     Storefronts(Result<Vec<Storefront>, ApiError>),
     Playback(u64, State),
     PlayFailed(u64, &'static str),
+    /// The new ID found for a song gone from the catalog: its storefront and old ID.
+    Relinked(u64, String, String, Result<Option<String>, ApiError>),
     /// A finished favorite change: the requested key, whether it was added, and the
     /// catalog item Apple Music changed.
     Favorite(catalog::FavoriteKey, bool, Result<catalog::FavoriteKey, ApiError>),
@@ -91,6 +93,8 @@ pub enum Command {
     Connect(CorePaths, f32, bool),
     RetryCatalog,
     Prewarm(bool),
+    /// Looks for the new ID of a song the catalog no longer has.
+    Relink(u64, Box<Track>),
     /// Asks for the lyrics of a song AutoMix may mix, and tells the core where it is sung.
     Vocals(Box<Track>, crate::lyrics::SpicyMode),
     /// What now follows the song of this generation, and how it should be passed into.
@@ -473,6 +477,18 @@ impl Actor {
             Command::Lyrics(..)
             | Command::Vocals(..)
             | Command::CoverTone(_) => self.lyrics_command(command),
+            Command::Relink(generation, track) => {
+                let catalog = self.catalog.clone();
+                let events = self.events.clone();
+                tokio::spawn(async move {
+                    let result = match catalog {
+                        Some(catalog) => tokio::time::timeout(Duration::from_secs(10), catalog.relink(&track))
+                            .await.unwrap_or(Err(ApiError::Network)),
+                        None => Err(ApiError::NoSession),
+                    };
+                    events.send(Event::Relinked(generation, track.store, track.id, result));
+                });
+            }
             Command::Page(..)
             | Command::Search(..)
             | Command::CollectionTracks(..)
@@ -1576,7 +1592,10 @@ impl Actor {
                         .map(CoreError::from_code)
                         .unwrap_or(CoreError::Unavailable)
                         .message();
-                    self.events.send(Event::Notice(message));
+                    // A missing song is first looked for under a new ID, by the queue.
+                    if state.error.as_deref() != Some("trackUnavailable") {
+                        self.events.send(Event::Notice(message));
+                    }
                 }
                 if active.quality == Quality::HiRes
                     && self.state.format != state.format

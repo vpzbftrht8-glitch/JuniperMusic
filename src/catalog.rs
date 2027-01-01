@@ -18,6 +18,7 @@ mod new_releases;
 mod pages;
 mod playlists;
 mod recovery;
+mod relink;
 mod search;
 mod snapshot;
 mod stations;

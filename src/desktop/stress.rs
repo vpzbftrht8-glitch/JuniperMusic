@@ -2146,22 +2146,16 @@ mod whole_app {
             assert_eq!(names(&doc).len(), 14, "{:?}", names(&doc));
             assert_eq!(doc.text(".market-tab[aria-selected=\"true\"]").as_deref(), Some("Расширения"));
 
-            let rows = doc.rects(".market-card");
-            let list = doc.rect(".market-grid").unwrap();
-            assert_eq!(rows.len(), 14);
-            assert!(list.width > 600.0);
-            for row in &rows {
-                assert!((row.width - list.width).abs() < 1.0 && row.height >= 96.0, "{row:?} {list:?}");
-            }
-            assert!(rows.windows(2).all(|pair| pair[0].y + pair[0].height <= pair[1].y + 0.5));
-            let icons = doc.rects(".market-card .market-preview .glyph");
-            assert_eq!(icons.len(), rows.len());
-            assert!(icons.iter().all(|icon| icon.width >= 24.0 && icon.width == icon.height));
+            // Cards of a row share their height, and the preview is square and loaded.
+            let first = doc.rect(".market-card").unwrap();
+            let second = doc.rect(".market-card:nth-child(2)").unwrap();
+            assert!((first.y - second.y).abs() < 0.5 && (first.height - second.height).abs() < 0.5, "{first:?} {second:?}");
+            assert!((160.0..=260.0).contains(&first.width), "{first:?}");
+            let preview = doc.rect(".market-card .market-preview img").unwrap();
+            assert!((preview.width - preview.height).abs() <= 1.5 && preview.width > 130.0, "{preview:?}");
 
             click(&mut doc, ".market-tab[data-tab=\"themes\"]");
             let themes = names(&doc);
-            let preview = doc.rect(".market-card .market-preview img").unwrap();
-            assert!((preview.width - preview.height).abs() <= 1.5 && preview.width >= 54.0, "{preview:?}");
             assert_eq!(themes.len(), Palette::CHOICES.len());
             assert!(themes.contains(&"SharkBlue".to_owned()));
             click(&mut doc, ".market-tab[data-tab=\"installed\"]");

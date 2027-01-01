@@ -306,6 +306,11 @@ pub(super) struct Player {
     pub(super) end_gate: EndGate,
     /// The generation whose ending is fading out for a crossfade.
     fade_out: Option<u64>,
+    /// The withdrawn song whose new ID is being looked up, the last one looked up, and the
+    /// generation already told it is gone.
+    relinking: Option<String>,
+    relink_attempted: Option<String>,
+    relinking_failed: Option<u64>,
     /// When playback stops by itself; set from the player's menu, for this run only.
     pub(super) sleep: Option<SleepTimer>,
     /// The action whose new hotkey the settings wait for.
@@ -433,6 +438,9 @@ impl Player {
             generation: 0,
             end_gate: EndGate::default(),
             fade_out: None,
+            relinking: None,
+            relink_attempted: None,
+            relinking_failed: None,
             sleep: None,
             hotkey_capture: None,
             logged_playback: None,
@@ -735,6 +743,7 @@ impl Player {
                 }
                 self.state = state;
                 self.synced = Instant::now();
+                self.check_catalog_id();
                 self.follow_play();
                 if self.state.status != Playback::Buffering
                     && let Some((track, position)) = self.pending_seek.take()
@@ -745,6 +754,23 @@ impl Player {
                 }
                 if self.state.status == Playback::Ended && self.radio.is_none() {
                     self.finish_song(false);
+                }
+            }
+            Event::Relinked(generation, store, old, result) if generation == self.generation
+                && self.relinking.as_deref() == Some(old.as_str()) =>
+            {
+                self.relinking = None;
+                match result {
+                    Ok(Some(id)) if self.settings.queue.relink(&store, &old, &id) => {
+                        crate::journal::info("playback", format!("track {old} is now {id}"));
+                        // If the new one is gone too, that is the end of it.
+                        self.relink_attempted = Some(id);
+                        if let Some(track) = self.settings.queue.current.clone() {
+                            self.launch_at(track, self.state.position);
+                        }
+                    }
+                    other => self.notice(other.err().map_or_else(
+                        || CoreError::TrackUnavailable.message(), |error| error.message())),
                 }
             }
             Event::PlayFailed(generation, message) if generation == self.generation => {
@@ -1371,7 +1397,39 @@ impl Player {
         self.launch_at(track, 0);
     }
 
-    pub(super) fn launch_at(&mut self, track: Track, position: u64) {
+    /// Looks for the new ID of the song that plays, once, when the catalog has lost it.
+    fn check_catalog_id(&mut self) {
+        if self.state.status != Playback::Error || self.state.error.as_deref() != Some("trackUnavailable")
+            || self.relinking.is_some()
+        {
+            return;
+        }
+        let track = self.settings.queue.current.clone()
+            .filter(|track| self.radio.is_none() && track.in_catalog() && track.id == self.state.track_id);
+        match track {
+            Some(track) if self.relink_attempted.as_ref() != Some(&track.id) => {
+                self.relinking = Some(track.id.clone());
+                self.relink_attempted = Some(track.id.clone());
+                self.send(Command::Relink(self.generation, Box::new(track)));
+            }
+            // Said once: the same state keeps arriving.
+            _ if self.relinking_failed != Some(self.generation) => {
+                self.relinking_failed = Some(self.generation);
+                self.notice(CoreError::TrackUnavailable.message());
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn launch_at(&mut self, mut track: Track, position: u64) {
+        // A song added to the queue again under its withdrawn ID.
+        let id = self.settings.queue.playback_id(&track);
+        if id != track.id {
+            track.id = id.to_owned();
+            track.url = None;
+            self.settings.queue.current = Some(track.clone());
+        }
+        self.relinking = None;
         self.cancel_interruption();
         // A song started while the last one fades out, by its end, a skip or the Listen
         // Together host, fades in.
@@ -2566,6 +2624,35 @@ mod tests {
 
     fn song(id: &str) -> Track {
         Track { id: id.to_owned(), store: "us".to_owned(), ..Track::default() }
+    }
+
+    #[test]
+    fn a_withdrawn_song_is_looked_up_once_and_a_late_answer_does_not_restart_another() {
+        let gone = |id: &str| State {
+            status: Playback::Error, track_id: id.into(), position: 4500,
+            error: Some("trackUnavailable".into()), ..State::default()
+        };
+        let found = |generation| Event::Relinked(generation, "us".into(), "11".into(), Ok(Some("21".into())));
+        let mut player = signed_in();
+        player.play(song("11"));
+        let generation = player.generation;
+        player.receive(Event::Playback(generation, gone("11")));
+        assert_eq!(player.relinking.as_deref(), Some("11"));
+        player.receive(found(generation));
+        assert_eq!(player.settings.queue.current.as_ref().unwrap().id, "21");
+        assert_eq!(player.state.position, 4500);
+        player.receive(Event::Playback(player.generation, gone("21")));
+        assert!(player.relinking.is_none());
+        player.play(song("11"));
+        assert_eq!(player.settings.queue.current.as_ref().unwrap().id, "21");
+
+        let mut player = signed_in();
+        player.play(song("11"));
+        let generation = player.generation;
+        player.receive(Event::Playback(generation, gone("11")));
+        player.play(song("30"));
+        player.receive(found(generation));
+        assert_eq!(player.settings.queue.current.as_ref().unwrap().id, "30");
     }
 
     #[test]

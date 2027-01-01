@@ -93,7 +93,7 @@ impl Category {
         }
     }
 
-    /// Stroke and fill paths for the monochrome navigation glyphs.
+    /// The stroke and fill paths of the white symbol on the coloured tile.
     fn icon(self) -> (&'static str, &'static str) {
         match self {
             Self::General => ("M4 7h9m4 0h3M4 17h3m4 0h9M15 4.5v5M9 14.5v5", ""),
@@ -102,8 +102,8 @@ impl Category {
             Self::Lyrics => ("M4 5h16v11h-8l-5 4v-4H4zm4 5h8m-8 3h5", ""),
             Self::Extensions => ("M5 5h5v5H5zM14 5h5v5h-5zM5 14h5v5H5zM16.5 13.5v6M13.5 16.5h6", ""),
             Self::Discord => (
-                "M9.2 16.5 7.5 19q-3-.5-5-2Q1 12 4 6.5A14 14 0 0 1 8 5l1 1.5Q12 6 15 6.5L16 5a14 14 0 0 1 4 1.5Q23 12 21.5 17q-2 1.5-5 2l-1.7-2.5M6.5 15.5q5.5 3 11 0",
-                "M10 12a1.4 1.7 0 1 1-2.8 0 1.4 1.7 0 0 1 2.8 0M16.8 12a1.4 1.7 0 1 1-2.8 0 1.4 1.7 0 0 1 2.8 0",
+                "M7.5 7h9a4.5 4.5 0 0 1 4.5 4.5v3a2.5 2.5 0 0 1-4.3 1.7L15 14.5H9l-1.7 1.7A2.5 2.5 0 0 1 3 14.5v-3A4.5 4.5 0 0 1 7.5 7ZM8.5 9.5v4M6.5 11.5h4",
+                "M16.6 10.4a1 1 0 1 1-2 0 1 1 0 0 1 2 0Zm1.6 2.6a1 1 0 1 1-2 0 1 1 0 0 1 2 0Z",
             ),
             Self::Account => ("M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM5 20a7 7 0 0 1 14 0", ""),
         }
@@ -139,14 +139,14 @@ impl Category {
     }
 }
 
-/// The symbol of a settings page.
+/// The coloured tile with the symbol of a settings page, as in System Settings.
 #[component]
 fn SectionIcon(category: Category) -> Element {
     let (stroke, fill) = category.icon();
     rsx! {
         span { class: "settings-icon", "data-section": category.key(), "aria-hidden": "true",
             svg { class: "glyph", view_box: "0 0 24 24",
-                path { d: stroke, fill: "none", stroke: "currentColor", stroke_width: "1.65", stroke_linecap: "round", stroke_linejoin: "round" }
+                path { d: stroke, fill: "none", stroke: "currentColor", stroke_width: "1.9", stroke_linecap: "round", stroke_linejoin: "round" }
                 if !fill.is_empty() { path { d: fill, fill: "currentColor" } }
             }
         }
@@ -164,9 +164,9 @@ pub(super) fn Preferences(connections: bool) -> Element {
             Category::General
         }
     });
+    // Settings → Appearance sends the user to the themes of the catalogue.
+    use_context_provider(|| category);
     let mut search = use_signal(String::new);
-    let mut expanded = use_signal(|| false);
-    let indicator = if expanded() { "up" } else { "down" };
     let filter = search().trim().to_lowercase();
     let items = Category::ALL
         .into_iter()
@@ -178,66 +178,41 @@ pub(super) fn Preferences(connections: bool) -> Element {
         items.first().copied()
     };
     rsx! {
-        div { class: "settings-layout settings-controls", "data-section": selected.map(Category::key),
-            nav { class: "settings-nav", "aria-label": t("Разделы настроек"), "data-open": expanded().to_string(),
-                h1 { {t("Настройки")} }
-                button { class: "settings-picker", "aria-expanded": expanded().to_string(),
-                    "aria-controls": "settings-sections", title: t("Разделы настроек"),
-                    onclick: move |_| expanded.toggle(),
-                    if let Some(item) = selected { SectionIcon { category: item } }
-                    span { {selected.map_or(t("Настройки"), Category::label)} }
-                    Glyph { name: indicator }
-                }
+        h1 { {t("Настройки")} }
+        div { class: "settings-layout", "data-section": selected.map(Category::key),
+            nav { class: "settings-nav", "aria-label": t("Разделы настроек"),
                 label { class: "search-field",
                     Glyph { name: "search" }
-                    Placeholder { text: t("Поиск настроек"), shown: search.read().is_empty() }
-                    input { r#type: "search", placeholder: t("Поиск настроек"), "aria-label": t("Поиск настроек"),
-                        value: "{search}", oninput: move |event| {
-                            search.set(event.value());
-                            expanded.set(false);
-                        },
-                        onkeydown: move |event| {
-                            event.stop_propagation();
-                            if event.key() == Key::Escape {
-                                event.prevent_default();
-                                search.set(String::new());
-                                expanded.set(false);
-                            }
-                        },
+                    Placeholder { text: t("Поиск"), shown: search.read().is_empty() }
+                    input { r#type: "search", placeholder: t("Поиск"), "aria-label": t("Поиск настроек"),
+                        value: "{search}", oninput: move |event| search.set(event.value()),
+                        onkeydown: move |event| event.stop_propagation(),
                     }
                 }
-                div { class: "settings-tabs", id: "settings-sections",
+                div { class: "settings-tabs",
                     for item in items {
                         button { key: "{item.key()}", class: "settings-tab", "data-section": item.key(),
                             "aria-current": if selected == Some(item) { "page" } else { "false" },
-                            onclick: move |_| {
-                                category.set(item);
-                                expanded.set(false);
-                            },
+                            onclick: move |_| category.set(item),
                             SectionIcon { category: item }
                             span { "{item.label()}" }
                         }
                     }
                 }
             }
-            // Remount the scroll container only when changing sections, never while editing.
-            for key in [selected.map_or("empty", Category::key)] {
-            section { key: "{key}", class: "settings-detail", "data-section": selected.map(Category::key),
+            section { class: "settings-detail", "data-section": selected.map(Category::key),
                 if let Some(selected) = selected {
-                    header { class: "settings-header settings-heading",
-                        h2 { "aria-description": selected.summary(), "{selected.label()}" }
+                    header { class: "settings-header",
+                        SectionIcon { category: selected }
+                        div { class: "settings-heading",
+                            h2 { "{selected.label()}" }
+                            p { "{selected.summary()}" }
+                        }
                     }
                     match selected {
                         Category::General => rsx! { GeneralSettings {} },
                         Category::Playback => rsx! { AudioSettings {} },
-                        Category::Appearance => rsx! {
-                            AppearanceSettings { open_themes: move |_| {
-                                // A filter such as "цвет" excludes the destination section.
-                                search.set(String::new());
-                                category.set(Category::Extensions);
-                                *super::marketplace::TAB.write() = super::marketplace::Tab::Themes;
-                            } }
-                        },
+                        Category::Appearance => rsx! { AppearanceSettings {} },
                         Category::Lyrics => rsx! { LyricsSettings {} },
                         Category::Extensions => rsx! { super::marketplace::Marketplace {} },
                         Category::Discord => rsx! { DiscordSettings {} },
@@ -246,7 +221,6 @@ pub(super) fn Preferences(connections: bool) -> Element {
                 } else {
                     p { class: "settings-empty", {t("Ничего не найдено. Попробуйте другое слово.")} }
                 }
-            }
             }
         }
     }
@@ -507,15 +481,21 @@ fn Hotkeys() -> Element {
 }
 
 #[component]
-fn AppearanceSettings(open_themes: EventHandler<()>) -> Element {
+fn AppearanceSettings() -> Element {
     let ui = use_context::<Ui>();
+    let category = try_use_context::<Signal<Category>>();
     let _ = ui.structure.read();
     let player = ui.player.peek();
     rsx! {
         Group { title: t("Тема"),
             SettingRow { label: t("Тема оформления"), hint: t("Темы ставятся и меняются в каталоге расширений и тем."),
                 button { class: "button theme-catalogue",
-                    onclick: move |_| open_themes.call(()),
+                    onclick: move |_| {
+                        *super::marketplace::TAB.write() = super::marketplace::Tab::Themes;
+                        if let Some(mut category) = category {
+                            category.set(Category::Extensions);
+                        }
+                    },
                     {t("Открыть темы")}
                 }
             }
@@ -1604,7 +1584,7 @@ mod tests {
             rsx! {
                 div { class: "app", "data-renderer": "native", "data-content-width": breakpoints,
                     style: "--window-width:{width}px;--window-height:740px;--cq:{content / 100.0}px;display:block;overflow:auto;",
-                    main { class: "content settings-content split-content", style: "height:100%;padding:20px 40px;", Preferences { connections: false } }
+                    main { class: "content", style: "padding:20px 40px;", Preferences { connections: false } }
                 }
             }
         }
@@ -1646,8 +1626,7 @@ mod tests {
                 assert_eq!(doc.text(".settings-heading h2").as_deref(), Some(category.label()));
                 let tab = sized(doc.rect(".settings-tab[aria-current=\"page\"]"), "the current tab");
                 assert!(tab.height >= 30.0 && tab.width >= 150.0, "{tab:?}");
-                sized(doc.rect(".settings-tab[aria-current='page'] .settings-icon .glyph"), "the section icon");
-                assert!(doc.rect(".settings-header .settings-icon").is_none());
+                sized(doc.rect(".settings-header .settings-icon"), "the page icon");
                 if category != Category::Extensions {
                     let card = sized(doc.rect(".settings-detail .group-card"), "a card");
                     let row = sized(doc.rect(".settings-detail .group-card > .setting-row"), "a row");
@@ -1658,7 +1637,7 @@ mod tests {
                     (".settings-detail .native-select", 150.0, 30.0),
                     (".settings-detail .native-slider", 100.0, 18.0),
                     (".settings-detail .theme-choice", 90.0, 50.0),
-                    (".settings-detail .market-card", 500.0, 90.0),
+                    (".settings-detail .market-card", 150.0, 300.0),
                 ] {
                     if let Some(rect) = doc.rect(selector) {
                         assert!(rect.width >= width && rect.height >= height, "{selector} on {key}: {rect:?}");
@@ -1682,7 +1661,7 @@ mod tests {
             let label = sized(doc.rect(".settings-detail .setting-label"), "the switch label");
             let card = sized(doc.rect(".settings-detail .group-card"), "the card");
             let inset = card.x + card.width - (switch.x + switch.width);
-            assert!((18.0..=20.0).contains(&inset), "the switch sits on the right: {switch:?} {card:?}");
+            assert!((15.0..=18.0).contains(&inset), "the switch sits on the right: {switch:?} {card:?}");
             assert!(label.x < switch.x && (label.x - row.x).abs() <= 1.0, "{label:?} {row:?}");
             assert_eq!(doc.text(".settings-detail .setting-label").as_deref(), Some("Показывать трек в Discord"));
             let badge = sized(doc.rect(".status-badge"), "the connection state");
@@ -1707,34 +1686,16 @@ mod tests {
 
         #[test]
         fn narrow_windows_put_the_sections_above_the_page() {
-            let (mut doc, runtime) = render(560, "515 525 640 690 790");
+            let (doc, runtime) = render(560, "430 515 525 640");
             let _guard = runtime.enter();
             let nav = sized(doc.rect(".settings-nav"), "the section list");
             let detail = sized(doc.rect(".settings-detail"), "the page");
             assert!(detail.y >= nav.y + nav.height - 0.5, "{nav:?} above {detail:?}");
-            assert!(detail.y < 120.0, "{detail:?}");
-            click(&mut doc, ".settings-picker");
             let first = sized(doc.rect(".settings-tab[data-section=\"general\"]"), "a tab");
             let second = sized(doc.rect(".settings-tab[data-section=\"playback\"]"), "a tab");
             assert!((first.y - second.y).abs() < 1.0 && second.x > first.x, "two columns: {first:?} {second:?}");
-            click(&mut doc, ".settings-tab[data-section='general']");
             let select = sized(doc.rect(".settings-detail .native-select"), "the start page dropdown");
             assert!(select.x + select.width <= detail.x + detail.width + 0.5, "{select:?} in {detail:?}");
-        }
-
-        #[test]
-        fn opening_themes_from_filtered_appearance_reaches_the_catalogue() {
-            let (mut doc, runtime) = render(1100, "");
-            let _guard = runtime.enter();
-            click(&mut doc, ".settings-nav input");
-            for ch in "цвет".chars() {
-                doc.key(Key::Character(ch.to_string()), Modifiers::empty());
-            }
-            assert!(doc.rect(".settings-tab[data-section='extensions']").is_none());
-            click(&mut doc, ".theme-catalogue");
-            assert!(doc.rect(".market-tab[data-tab='themes'][aria-selected='true']").is_some());
-            assert_eq!(doc.rects(".settings-tab").len(), Category::ALL.len());
-            doc.assert_tree_consistent();
         }
     }
 }

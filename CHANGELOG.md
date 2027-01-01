@@ -7,6 +7,19 @@ All notable changes to Juniper Music are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.3.1] - 2027-01-01
+
+### Added
+- A song that Apple Music has released again under a new ID is found by itself.
+
+### Changed
+- The settings are back to their previous look.
+
+### Fixed
+- The queue no longer marks the playing song inside an album added behind it.
+- More public covers are found for uploaded files in the Discord status.
+- A slimmer scrollbar in the saved TTML list.
+
 ## [0.3.0] - 2026-12-31
 
 ### Added

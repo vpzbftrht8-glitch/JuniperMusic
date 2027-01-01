@@ -71,6 +71,7 @@ async fn search(artist: &str, album: &str, title: &str) -> Result<Option<String>
                     if let Some(cover) = from_itunes(&found, artist, "collectionName", &album) {
                         return Ok(Some(cover));
                     }
+                    unmatched(&format!("Apple ({country}) albums"), &found["results"]);
                 }
                 Err(error) => failed = Some(error),
             }
@@ -81,22 +82,30 @@ async fn search(artist: &str, album: &str, title: &str) -> Result<Option<String>
                 if let Some(cover) = from_deezer(&found, artist, &album, false) {
                     return Ok(Some(cover));
                 }
+                unmatched("Deezer albums", &found["data"]);
             }
             Err(error) => failed = Some(error),
         }
-        // By the album alone: the file may name the artist by initials, which no search knows.
-        let query = format!("releasegroup:\"{}\"", bare_words(&album));
-        let asked = client.get("https://musicbrainz.org/ws/2/release-group")
-            .query(&[("query", query.as_str()), ("fmt", "json"), ("limit", "25")]);
-        match json(asked).await {
-            Ok(found) => {
-                if let Some(id) = from_musicbrainz(&found, artist, &album)
-                    && let Some(cover) = direct(&client, format!("https://coverartarchive.org/release-group/{id}/front-500")).await?
-                {
-                    return Ok(Some(cover));
+        // By the album alone first: the file may name the artist by initials, which no search
+        // knows. Then by the artist and the words, for a title the archive spells its own way
+        // ("Yr." for "Your"), which the exact phrase misses.
+        for query in musicbrainz_queries(artist, &album) {
+            let asked = client.get("https://musicbrainz.org/ws/2/release-group")
+                .query(&[("query", query.as_str()), ("fmt", "json"), ("limit", "50")]);
+            match json(asked).await {
+                Ok(found) => {
+                    let Some(id) = from_musicbrainz(&found, artist, &album) else {
+                        unmatched("MusicBrainz releases", &found["release-groups"]);
+                        continue;
+                    };
+                    match direct(&client, format!("https://coverartarchive.org/release-group/{id}/front-500")).await? {
+                        Some(cover) => return Ok(Some(cover)),
+                        None => crate::journal::info("discord", format!("Cover Art Archive has no picture for {id}")),
+                    }
+                    break;
                 }
+                Err(error) => failed = Some(error),
             }
-            Err(error) => failed = Some(error),
         }
     }
     // The album may be tagged in a way no catalogue knows: the song's own release will do.
@@ -123,6 +132,24 @@ async fn search(artist: &str, album: &str, title: &str) -> Result<Option<String>
         }
     }
     failed.map_or(Ok(None), Err)
+}
+
+/// Notes what a service offered when none of it was the release, to tell from a report why
+/// a cover was missed.
+fn unmatched(service: &str, results: &Value) {
+    let count = results.as_array().map_or(0, Vec::len);
+    crate::journal::info("discord", format!("{service}: {count} results, none matched"));
+}
+
+fn musicbrainz_queries(artist: &str, album: &str) -> Vec<String> {
+    let words = |name: &str| name.split(|letter: char| !letter.is_alphanumeric())
+        .filter(|word| !word.is_empty()).map(str::to_lowercase).collect::<Vec<_>>().join(" ");
+    let mut queries = vec![format!("releasegroup:\"{}\"", bare_words(album))];
+    let (artist, album) = (words(artist), words(&bare_words(album)));
+    if !artist.is_empty() && !album.is_empty() {
+        queries.push(format!("artist:({artist}) AND releasegroup:({album})"));
+    }
+    queries
 }
 
 /// Asks again after a moment when a service says it is busy, as MusicBrainz often does.
@@ -271,6 +298,14 @@ mod tests {
         let tagged = "lift yr. skinny fists like antennas to heaven!";
         assert_eq!(from_musicbrainz(&groups, "GY!BE", tagged).as_deref(), Some("3822abb6-ca53"));
         assert_eq!(from_musicbrainz(&groups, "Mogwai", tagged), None);
+    }
+
+    #[test]
+    fn the_second_question_to_musicbrainz_is_by_artist_and_words() {
+        assert_eq!(musicbrainz_queries("Godspeed You! Black Emperor", "Lift Your Skinny Fists (Remastered)"), [
+            "releasegroup:\"Lift Your Skinny Fists\"",
+            "artist:(godspeed you black emperor) AND releasegroup:(lift your skinny fists)",
+        ]);
     }
 
     #[test]

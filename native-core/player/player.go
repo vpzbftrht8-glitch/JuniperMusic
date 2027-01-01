@@ -760,6 +760,9 @@ func (p *Player) paused() bool {
 }
 
 func classify(err error) string {
+	if errors.Is(err, catalog.ErrTrackUnavailable) {
+		return "trackUnavailable"
+	}
 	switch err.Error() {
 	case "signIn":
 		return "signIn"

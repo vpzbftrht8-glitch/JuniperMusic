@@ -224,17 +224,20 @@ pub(super) fn TrackRow(
     let ui = use_context::<Ui>();
     let menu = super::super::controls::use_menu_scope();
     let _ = ui.structure.read();
-    let playback_row = use_memo(use_reactive!(|track| {
+    let playback_row = use_memo(use_reactive!(|track, queue| {
         let _ = ui.queue.read();
         let _ = ui.structure.read();
         let player = ui.player.peek();
         (
-            player
-                .settings
-                .queue
-                .current
-                .as_ref()
-                .is_some_and(|song| song.same_song(&track)),
+            // What is still to come is not what plays, even when it is the same song: one from
+            // autoplay must not look like a place in an album added behind it.
+            !queue
+                && player
+                    .settings
+                    .queue
+                    .current
+                    .as_ref()
+                    .is_some_and(|song| song.same_song(&track)),
             player.settings.queue.play_count(&track),
         )
     }));
