@@ -759,6 +759,9 @@ time { font-variant-numeric: tabular-nums; }
 .listen-panel .track-caption { display: block; font-size: var(--type-caption); line-height: var(--line-caption); }
 .queue-header, .queue-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 9px; }
 .queue-header h1 { margin: 0; }
+.queue-check { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 9px; }
+.queue-missing { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 10px; }
+.queue-missing p { width: 100%; margin: 0; }
 .queue-tabs { margin: 0; display: flex; flex: 1; gap: 2px; max-width: 310px; padding: 2px; border-radius: 8px; background: var(--bg); }
 .queue-tabs button { flex: 1; text-align: center; padding: 5px 8px; }
 .queue-tabs button[aria-pressed="true"] { background: var(--raised); color: var(--text); }

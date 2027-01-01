@@ -707,17 +707,16 @@ fn q_on_a_track_menu_fills_the_own_queue() {
     assert_eq!(doc.rects(".listen-panel .own-queue .track-row").len(), 2);
     doc.screenshot("own-queue-block");
 
-    // With the panel shut, the first song of a new queue opens it.
+    // With the panel shut, adding even the first song of a new queue leaves it shut.
     doc.update(|| ui.update(|p| {
         p.clear_own_queue();
         p.toggle_queue_panel();
-        p.queue_tab = QueueTab::History;
         let track = p.settings.queue.upcoming[0].clone();
         p.track_action(&track, TrackAction::Queue);
     }));
     doc.settle();
-    assert_eq!(ui.player.peek().queue_tab, QueueTab::Next);
-    assert_eq!(doc.rects(".listen-panel .own-queue .track-row").len(), 1);
+    assert!(!ui.player.peek().queue_panel_open);
+    assert_eq!(ui.player.peek().settings.queue.own().count(), 1);
 }
 
 #[test]

@@ -36,7 +36,73 @@ fn replacement(old: &Track, store: &str, entries: &[Resource]) -> Option<String>
     (!found.iter().any(|(same, _)| *same == best)).then_some(id)
 }
 
+/// Songs the listener may put in the place of `old`: the same title by the same artist, on any
+/// album, the closest first. Unlike `replacement`, a person decides, so the length may differ.
+fn editions(old: &Track, store: &str, entries: &[Resource]) -> Vec<Track> {
+    let mut found: Vec<Track> = entries.iter()
+        .filter(|entry| entry.kind == "songs" && entry.attributes.play_params.is_some())
+        .filter_map(|entry| entry.track(store))
+        .filter(|song| song.in_catalog() && song.id != old.id
+            && normalized(&song.title) == normalized(&old.title)
+            && normalized(&song.artist) == normalized(&old.artist))
+        .collect();
+    found.sort_by_key(|song| (normalized(&song.album) != normalized(&old.album), song.explicit != old.explicit,
+        song.duration.abs_diff(old.duration)));
+    found.truncate(EDITIONS);
+    found
+}
+
+const EDITIONS: usize = 3;
+/// Songs of one queue looked at in one check, and asked about in one request.
+pub(crate) const CHECKED: usize = 300;
+const ASKED: usize = 25;
+
 impl Catalog {
+    /// The songs of `tracks` the catalog no longer plays, each with what could stand in, and
+    /// how many songs were looked at. Uploaded files and other storefronts are left out.
+    pub(crate) async fn unavailable(&self, tracks: &[Track]) -> Result<(Vec<(Track, Vec<Track>)>, usize), ApiError> {
+        let mut seen = std::collections::HashSet::new();
+        let mine: Vec<&Track> = tracks.iter()
+            .filter(|track| track.in_catalog() && track.store == self.store && seen.insert(track.id.as_str()))
+            .take(CHECKED)
+            .collect();
+        let mut missing = Vec::new();
+        for chunk in mine.chunks(ASKED) {
+            let ids = chunk.iter().map(|track| track.id.as_str()).collect::<Vec<_>>().join(",");
+            let url = super::api::endpoint(&["catalog", &self.store, "songs"])?;
+            let answer = self.authorized(reqwest::Method::GET, url).query(&[("ids", ids.as_str())])
+                .send().await.map_err(super::api::network_error)?;
+            // "Not found" is the answer when none of them is there.
+            let page: Envelope = if answer.status() == reqwest::StatusCode::NOT_FOUND {
+                Envelope::default()
+            } else {
+                super::api::decode(super::api::checked_response(answer)?).await?
+            };
+            let there: std::collections::HashSet<&str> = page.data.iter()
+                .filter(|song| song.attributes.play_params.is_some())
+                .map(|song| song.id.as_str())
+                .collect();
+            missing.extend(chunk.iter().filter(|track| !there.contains(track.id.as_str())).map(|&track| track.clone()));
+        }
+        let mut answered = Vec::new();
+        for (at, old) in missing.into_iter().enumerate() {
+            // A queue full of gone songs must not turn into hundreds of searches.
+            let found = if at < ASKED {
+                let term = format!("{} {}", old.artist, old.title);
+                let page: Result<Mapped<Envelope>, _> = self
+                    .get(&["catalog", &self.store, "search"], &[("term", term.as_str()), ("types", "songs"), ("limit", "25")])
+                    .await;
+                page.ok().and_then(|page| page.results.get("songs").map(|songs| editions(&old, &self.store, &songs.data)))
+                    .unwrap_or_default()
+            } else {
+                Vec::new()
+            };
+            answered.push((old, found));
+        }
+        Ok((answered, mine.len()))
+    }
+
+
     /// Asked only after the core reports the song itself gone, never after a network error.
     pub(crate) async fn relink(&self, old: &Track) -> Result<Option<String>, ApiError> {
         if !old.in_catalog() || old.store != self.store || old.duration == 0

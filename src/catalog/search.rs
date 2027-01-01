@@ -12,9 +12,22 @@ impl Catalog {
         } else {
             self.get(&catalog, &query).await?
         };
-        let mut groups = search_groups(response.results, library, &self.store);
-        // What the listener already plays or keeps comes first. Only what is at hand is
-        // looked at: a search must not wait for their history or library to load.
+        let groups = search_groups(response.results, library, &self.store);
+        self.with_own(groups, term, !library).await
+    }
+
+    /// What the library and the history at hand already answer, to show before Apple Music does.
+    pub(crate) async fn local_matches(&self, term: &str) -> Option<std::sync::Arc<Page>> {
+        let groups = ["Песни", "Артисты", "Альбомы"]
+            .map(|title| Group { title: title.into(), tracks: Vec::new(), collections: Vec::new() });
+        let mut groups = self.with_own(groups.into(), term, true).await.ok()?;
+        groups.retain(|group| !group.tracks.is_empty() || !group.collections.is_empty());
+        (!groups.is_empty()).then(|| std::sync::Arc::new(Page { groups, collection: None }))
+    }
+
+    /// What the listener already plays or keeps comes first. Only what is at hand is looked
+    /// at: a search must not wait for their history or library to load.
+    async fn with_own(&self, mut groups: Vec<Group>, term: &str, with_top: bool) -> Result<Vec<Group>, ApiError> {
         let (recent, home, songs, artists, albums) = tokio::join!(
             self.cached_page(&ViewQuery::Recent),
             self.cached_page(&ViewQuery::ForYou),
@@ -36,7 +49,7 @@ impl Catalog {
                     .chain(artists.iter().chain(&albums).flat_map(|page| &page.groups))
                     .flat_map(|group| &group.collections).collect(),
             };
-            personalize(&mut groups, &own, &term, !library);
+            personalize(&mut groups, &own, &term, with_top);
             groups
         })
         .await

@@ -7,6 +7,16 @@ All notable changes to Juniper Music are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.3.2] - 2027-01-01
+
+### Added
+- A check of the queue for unavailable songs, with replacements to choose from.
+
+### Changed
+- The search shows matches from your library before Apple Music answers.
+- When the queue ends, songs are picked from the whole list you were playing, not only its last song.
+- Adding a song to the queue no longer opens it.
+
 ## [0.3.1] - 2027-01-01
 
 ### Added

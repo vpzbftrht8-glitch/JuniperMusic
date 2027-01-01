@@ -140,6 +140,17 @@ pub(super) enum LibraryTab {
     Albums,
     Playlists,
 }
+#[derive(Default)]
+pub(super) struct QueueCheck {
+    request: u64,
+    pub(super) running: bool,
+    /// Songs that are gone, each with what could stand in.
+    pub(super) missing: Vec<(Track, Vec<Track>)>,
+    pub(super) looked_at: usize,
+    /// What was replaced: the old song and the ID that took its place.
+    pub(super) replaced: Vec<(Track, String)>,
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum TrackAction {
     Play,
@@ -311,6 +322,9 @@ pub(super) struct Player {
     relinking: Option<String>,
     relink_attempted: Option<String>,
     relinking_failed: Option<u64>,
+    /// The listener's check of the queue for songs Apple Music no longer plays.
+    pub(super) queue_check: Option<QueueCheck>,
+    queue_checks: u64,
     /// When playback stops by itself; set from the player's menu, for this run only.
     pub(super) sleep: Option<SleepTimer>,
     /// The action whose new hotkey the settings wait for.
@@ -441,6 +455,8 @@ impl Player {
             relinking: None,
             relink_attempted: None,
             relinking_failed: None,
+            queue_check: None,
+            queue_checks: 0,
             sleep: None,
             hotkey_capture: None,
             logged_playback: None,
@@ -754,6 +770,21 @@ impl Player {
                 }
                 if self.state.status == Playback::Ended && self.radio.is_none() {
                     self.finish_song(false);
+                }
+            }
+            Event::QueueChecked(request, result) => {
+                let Some(check) = self.queue_check.as_mut().filter(|check| check.request == request) else { return };
+                check.running = false;
+                match result {
+                    Ok((missing, looked_at)) => {
+                        check.missing = missing;
+                        check.looked_at = looked_at;
+                        self.changed();
+                    }
+                    Err(error) => {
+                        self.queue_check = None;
+                        self.notice(error.message());
+                    }
                 }
             }
             Event::Relinked(generation, store, old, result) if generation == self.generation
@@ -1292,6 +1323,7 @@ impl Player {
         self.playlists.disconnect();
         if matches!(self.confirmation, Some(Confirmation::RemovePlaylist(_))) { self.confirmation = None; }
         self.wave_pending = false;
+        self.queue_check = None;
         self.request += 1;
         self.pages.clear();
         self.page_query = None;
@@ -1395,6 +1427,39 @@ impl Player {
 
     pub(super) fn launch(&mut self, track: Track) {
         self.launch_at(track, 0);
+    }
+
+    pub(super) fn check_queue(&mut self) {
+        if !self.has_catalog() || self.queue_check.as_ref().is_some_and(|check| check.running) {
+            return;
+        }
+        self.queue_checks += 1;
+        let replaced = self.queue_check.take().map(|check| check.replaced).unwrap_or_default();
+        self.queue_check = Some(QueueCheck { request: self.queue_checks, running: true, replaced, ..QueueCheck::default() });
+        self.send(Command::CheckQueue(self.queue_checks, self.settings.queue.upcoming.clone()));
+        self.changed();
+    }
+
+    /// Replaces a gone song with the chosen edition, or takes it out of the queue.
+    pub(super) fn settle_missing(&mut self, id: &str, choice: Option<usize>) {
+        let Some(check) = self.queue_check.as_mut() else { return };
+        let Some(at) = check.missing.iter().position(|(old, _)| old.id == id) else { return };
+        let (old, editions) = check.missing.remove(at);
+        let with = choice.and_then(|choice| editions.get(choice));
+        if self.settings.queue.swap(&old.store, &old.id, with)
+            && let Some(with) = with
+        {
+            check.replaced.push((old, with.id.clone()));
+        }
+        self.changed();
+    }
+
+    pub(super) fn undo_replacements(&mut self) {
+        let Some(check) = self.queue_check.as_mut() else { return };
+        for (old, new) in check.replaced.drain(..).rev() {
+            self.settings.queue.swap(&old.store, &new, Some(&old));
+        }
+        self.changed();
     }
 
     /// Looks for the new ID of the song that plays, once, when the catalog has lost it.
@@ -1548,21 +1613,22 @@ impl Player {
         } else if self.playable()
             && self.settings.extensions.wave_mode != WaveMode::Off
             && !self.wave_pending
-            && let Some(seed) = self.settings.queue.current.clone()
+            && self.settings.queue.current.is_some()
         {
             self.wave_pending = true;
             self.search_fill = None;
+            // Enough to not hand the album or playlist just heard straight back.
             let recent = self
                 .settings
                 .queue
                 .recent()
-                .take(16)
+                .take(60)
                 .map(|track| track.id.clone())
                 .collect();
             self.send(Command::Wave(
                 self.generation,
                 self.settings.extensions.wave_mode,
-                seed,
+                self.settings.queue.seeds(),
                 recent,
                 self.settings.blocked_artists.clone(),
             ));
@@ -1640,13 +1706,7 @@ impl Player {
                 self.notice(t("Трек будет следующим в очереди."));
             }
             TrackAction::Queue => {
-                let first = self.settings.queue.own().next().is_none();
                 self.settings.queue.add([track.clone()], false);
-                // A queue that has just come to be shows itself.
-                if first && !self.queue_panel_open && !self.lyrics_open && !self.lyrics_stage && !self.settings.mini && self.view != View::Queue {
-                    self.queue_panel_open = true;
-                    self.queue_tab = QueueTab::Next;
-                }
                 self.changed();
                 self.notice(t("Трек добавлен в очередь."));
             }
@@ -2106,7 +2166,7 @@ impl Player {
         self.send(Command::Wave(
             self.generation,
             WaveMode::Flow,
-            track,
+            vec![track],
             self.settings.queue.recent().take(16).map(|track| track.id.clone()).collect(),
             self.settings.blocked_artists.clone(),
         ));
@@ -2624,6 +2684,21 @@ mod tests {
 
     fn song(id: &str) -> Track {
         Track { id: id.to_owned(), store: "us".to_owned(), ..Track::default() }
+    }
+
+    #[test]
+    fn a_gone_song_in_the_queue_is_replaced_by_choice_and_can_be_put_back() {
+        let mut player = signed_in();
+        player.play_library_from([song("1"), song("2"), song("3")].iter(), 0);
+        player.check_queue();
+        let request = player.queue_checks;
+        player.receive(Event::QueueChecked(request, Ok((vec![(song("2"), vec![song("20")]), (song("3"), Vec::new())], 2))));
+        player.settle_missing("2", Some(0));
+        player.settle_missing("3", None);
+        let ids = |p: &Player| p.settings.queue.upcoming.iter().map(|track| track.id.clone()).collect::<Vec<_>>();
+        assert_eq!(ids(&player), ["20"]);
+        player.undo_replacements();
+        assert_eq!(ids(&player), ["2"]);
     }
 
     #[test]

@@ -55,6 +55,9 @@ pub enum Event {
     Storefronts(Result<Vec<Storefront>, ApiError>),
     Playback(u64, State),
     PlayFailed(u64, &'static str),
+    /// The songs of the queue Apple Music no longer plays, each with what could stand in,
+    /// and how many were looked at.
+    QueueChecked(u64, Result<(Vec<(Track, Vec<Track>)>, usize), ApiError>),
     /// The new ID found for a song gone from the catalog: its storefront and old ID.
     Relinked(u64, String, String, Result<Option<String>, ApiError>),
     /// A finished favorite change: the requested key, whether it was added, and the
@@ -93,6 +96,7 @@ pub enum Command {
     Connect(CorePaths, f32, bool),
     RetryCatalog,
     Prewarm(bool),
+    CheckQueue(u64, Vec<Track>),
     /// Looks for the new ID of a song the catalog no longer has.
     Relink(u64, Box<Track>),
     /// Asks for the lyrics of a song AutoMix may mix, and tells the core where it is sung.
@@ -115,7 +119,7 @@ pub enum Command {
     /// The search window's query; a newer one replaces it, `None` cancels it.
     Search(u64, Option<ViewQuery>),
     CollectionTracks(u64, Box<crate::catalog::Collection>),
-    Wave(u64, crate::model::WaveMode, Track, Vec<String>, Vec<crate::model::BlockedArtist>),
+    Wave(u64, crate::model::WaveMode, Vec<Track>, Vec<String>, Vec<crate::model::BlockedArtist>),
     StationTracks(u64, Box<crate::radio::Station>),
     ArtistData(u64, Provider, Option<Lookup>),
     /// Original release date, release type and label of a song, answered with `Event::ReleaseInfo`.
@@ -477,6 +481,18 @@ impl Actor {
             Command::Lyrics(..)
             | Command::Vocals(..)
             | Command::CoverTone(_) => self.lyrics_command(command),
+            Command::CheckQueue(request, tracks) => {
+                let catalog = self.catalog.clone();
+                let events = self.events.clone();
+                tokio::spawn(async move {
+                    let result = match catalog {
+                        Some(catalog) => tokio::time::timeout(Duration::from_secs(60), catalog.unavailable(&tracks))
+                            .await.unwrap_or(Err(ApiError::Network)),
+                        None => Err(ApiError::NoSession),
+                    };
+                    events.send(Event::QueueChecked(request, result));
+                });
+            }
             Command::Relink(generation, track) => {
                 let catalog = self.catalog.clone();
                 let events = self.events.clone();
@@ -850,6 +866,10 @@ impl Actor {
                 self.search_page = Some(tokio::spawn(async move {
                     if let Some(cached) = catalog.cached_page(&query).await {
                         events.send(Event::Search(id, Ok(cached)));
+                    } else if let ViewQuery::Search(term, _) = &query
+                        && let Some(local) = catalog.local_matches(term).await
+                    {
+                        events.send(Event::Search(id, Ok(local)));
                     }
                     tokio::time::sleep(Duration::from_millis(225)).await;
                     events.send(Event::Search(id, catalog.page(query).await));
@@ -932,14 +952,14 @@ impl Actor {
                     }));
                 }
             }
-            Command::Wave(id, mode, seed, recent, blocked) => {
+            Command::Wave(id, mode, seeds, recent, blocked) => {
                 abort(&mut self.wave);
                 let catalog = self.catalog.clone();
                 let events = self.events.clone();
                 self.wave = Some(tokio::spawn(async move {
                     let result = match catalog {
                         // Each request has its own limit; together they must not leave the queue waiting.
-                        Some(catalog) => tokio::time::timeout(Duration::from_secs(12), catalog.wave_tracks(mode, &seed, &recent, &blocked))
+                        Some(catalog) => tokio::time::timeout(Duration::from_secs(12), catalog.wave_tracks(mode, &seeds, &recent, &blocked))
                             .await.unwrap_or(Err(ApiError::Network)),
                         None => Err(ApiError::NoSession),
                     };

@@ -28,11 +28,62 @@ pub(super) fn Queue(#[props(default)] panel: bool) -> Element {
         if history {
             QueueList { part: QueuePart::History }
         } else {
+            if own || rest {
+                QueueCheckBlock {}
+            }
             if own {
                 div { class: "own-queue", QueueList { part: QueuePart::Own } }
             }
             if rest || !own {
                 QueueList { part: QueuePart::Rest }
+            }
+        }
+    }
+}
+
+/// The button that checks the queue, and what it found.
+#[component]
+fn QueueCheckBlock() -> Element {
+    let ui = use_context::<Ui>();
+    let _ = ui.structure.read();
+    let _ = ui.queue.read();
+    let player = ui.player.peek();
+    let check = player.queue_check.as_ref();
+    let running = check.is_some_and(|check| check.running);
+    let missing = check.map(|check| check.missing.clone()).unwrap_or_default();
+    let replaced = check.map_or(0, |check| check.replaced.len());
+    let clean = check.filter(|check| !check.running && check.missing.is_empty() && check.replaced.is_empty())
+        .map(|check| check.looked_at);
+    rsx! {
+        div { class: "queue-check",
+            button { class: "queue-clear", disabled: running || !player.has_catalog(),
+                onclick: move |_| ui.update(Player::check_queue),
+                if running { {t("Проверяем…")} } else { {t("Проверить доступность")} }
+            }
+            if replaced > 0 {
+                button { class: "queue-clear", onclick: move |_| ui.update(Player::undo_replacements), {t("Отменить замены")} }
+            }
+            if let Some(count) = clean {
+                span { class: "queue-length", {tf("Все треки доступны ({})", &[&count])} }
+            }
+        }
+        for (old, editions) in missing {
+            div { key: "{old.id}", class: "queue-missing",
+                p { strong { "{old.title}" } " — {old.artist}: " {t("недоступен")} }
+                for (at, edition) in editions.into_iter().enumerate() {
+                    button { key: "{edition.id}", class: "button", onclick: {
+                            let id = old.id.clone();
+                            move |_| ui.update(|p| p.settle_missing(&id, Some(at)))
+                        },
+                        "{edition.album} · {time_text(edition.duration)}"
+                    }
+                }
+                button { class: "queue-clear", onclick: {
+                        let id = old.id.clone();
+                        move |_| ui.update(|p| p.settle_missing(&id, None))
+                    },
+                    {t("Убрать из очереди")}
+                }
             }
         }
     }

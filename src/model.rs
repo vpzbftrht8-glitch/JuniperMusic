@@ -166,6 +166,22 @@ impl Queue {
         self.replaced.get(&track.store).and_then(|ids| ids.get(&track.id)).map_or(&track.id, String::as_str)
     }
 
+    /// Puts `with` where the song of this storefront and ID is still to come, or takes that
+    /// song out. Whether a song was one the listener queued stays as it was.
+    pub fn swap(&mut self, store: &str, id: &str, with: Option<&Track>) -> bool {
+        let mut changed = false;
+        for list in [&mut self.upcoming, &mut self.context] {
+            changed |= list.iter().any(|track| track.store == store && track.id == id);
+            match with {
+                Some(with) => for track in list.iter_mut().filter(|track| track.store == store && track.id == id) {
+                    *track = Track { queued: track.queued, ..with.clone() };
+                },
+                None => list.retain(|track| track.store != store || track.id != id),
+            }
+        }
+        changed
+    }
+
     /// Remembers the new ID and puts it into what plays, what comes and what played.
     pub fn relink(&mut self, store: &str, old: &str, new: &str) -> bool {
         let numeric = |id: &str| !id.is_empty() && id.len() <= 24 && id.bytes().all(|byte| byte.is_ascii_digit());
@@ -227,6 +243,28 @@ impl Queue {
         self.upcoming.retain(|track| track.queued);
         self.context.clear();
         self.upcoming.extend(tracks.into_iter().map(|track| Track { queued: false, ..track }));
+    }
+
+    /// The songs to pick more like: the one that plays, then two spread over the list it came
+    /// from, or over what played lately when there is no list. Other artists come first.
+    pub fn seeds(&self) -> Vec<Track> {
+        let mut seeds: Vec<Track> = self.current.iter().cloned().collect();
+        let pool: Vec<&Track> = if self.context.len() > 1 {
+            self.context.iter().collect()
+        } else {
+            self.history.iter().rev().take(30).collect()
+        };
+        for at in [pool.len() / 3, pool.len() * 2 / 3] {
+            let around = pool[at..].iter().chain(&pool[..at]);
+            let unused = |song: &&&Track| !seeds.iter().any(|seed| seed.same_song(song));
+            let pick = around.clone().filter(unused)
+                .find(|song| !seeds.iter().any(|seed| seed.artist == song.artist))
+                .or_else(|| around.clone().find(unused));
+            if let Some(&song) = pick {
+                seeds.push(song.clone());
+            }
+        }
+        seeds
     }
 
     /// The list Repeat All starts again once nothing is left to come.

@@ -19,21 +19,21 @@ impl Catalog {
     }
 
     pub async fn wave_tracks(
-        &self, mode: crate::model::WaveMode, seed: &Track, recent: &[String], blocked: &[crate::model::BlockedArtist],
+        &self, mode: crate::model::WaveMode, seeds: &[Track], recent: &[String], blocked: &[crate::model::BlockedArtist],
     ) -> Result<Vec<Track>, ApiError> {
         use crate::model::WaveMode;
         use rand::seq::SliceRandom;
+        let Some(seed) = seeds.first() else { return Ok(Vec::new()) };
         // Apple's own station of the song picks far closer to it than charts do.
         if mode != WaveMode::Library
-            && let Ok(Ok(mut similar)) =
-                tokio::time::timeout(Duration::from_secs(5), self.similar_tracks(seed)).await
+            && let Some(mut similar) = self.similar_to_all(seeds).await
         {
             if mode == WaveMode::Discovery
                 && let Some(page) = self.cached_page(&ViewQuery::LibrarySongs).await
             {
                 similar.retain(|track| !page.groups.iter().flat_map(|group| &group.tracks).any(|owned| owned.id == track.id));
             }
-            similar.retain(|track| track.id != seed.id && !recent.contains(&track.id)
+            similar.retain(|track| !seeds.iter().any(|seed| seed.id == track.id) && !recent.contains(&track.id)
                 && !crate::model::track_blocked(blocked, track));
             if !similar.is_empty() {
                 return Ok(similar);
@@ -98,6 +98,18 @@ impl Catalog {
         Ok(tracks)
     }
 
+    /// The stations of all the seeds, mixed. One that fails or is slow is left out.
+    async fn similar_to_all(&self, seeds: &[Track]) -> Option<Vec<Track>> {
+        let one = async |at: usize| match seeds.get(at) {
+            Some(seed) => tokio::time::timeout(Duration::from_secs(5), self.similar_tracks(seed))
+                .await.ok().and_then(Result::ok).unwrap_or_default(),
+            None => Vec::new(),
+        };
+        let (first, second, third) = tokio::join!(one(0), one(1), one(2));
+        let mixed = mix(vec![first, second, third]);
+        (!mixed.is_empty()).then_some(mixed)
+    }
+
     /// Songs of the station Apple Music builds from `seed`.
     async fn similar_tracks(&self, seed: &Track) -> Result<Vec<Track>, ApiError> {
         if !seed.in_catalog() {
@@ -124,6 +136,35 @@ impl Catalog {
         let url = endpoint(&["me", "stations", "next-tracks", &station.id])?;
         let page: Envelope = decode(self.request(Method::POST, url, &[("limit", "10")]).await?).await?;
         Ok(station_songs(page, store))
+    }
+}
+
+/// What more than one list names comes first, then the lists take turns.
+fn mix(lists: Vec<Vec<Track>>) -> Vec<Track> {
+    let mut named: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+    for track in lists.iter().flatten() {
+        *named.entry(track.id.as_str()).or_default() += 1;
+    }
+    let longest = lists.iter().map(Vec::len).max().unwrap_or(0);
+    let mut seen = std::collections::HashSet::new();
+    let mut mixed: Vec<Track> = (0..longest)
+        .flat_map(|at| lists.iter().filter_map(move |list| list.get(at)))
+        .filter(|track| seen.insert(track.id.as_str()))
+        .cloned()
+        .collect();
+    mixed.sort_by_key(|track| std::cmp::Reverse(named.get(track.id.as_str()).copied().unwrap_or(0)));
+    mixed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn songs_named_by_several_stations_lead_and_the_rest_take_turns() {
+        let list = |ids: &[&str]| ids.iter().map(|id| Track { id: (*id).into(), ..Track::default() }).collect();
+        let mixed = mix(vec![list(&["1", "2", "3"]), list(&["4", "3"]), list(&["5"])]);
+        assert_eq!(mixed.iter().map(|track| track.id.as_str()).collect::<Vec<_>>(), ["3", "1", "4", "5", "2"]);
     }
 }
 
