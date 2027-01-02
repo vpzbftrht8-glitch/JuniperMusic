@@ -19,6 +19,7 @@ pub(crate) mod release_date;
 mod qa;
 mod radio;
 mod search;
+mod statistics;
 mod shell;
 mod system_media;
 mod starfield;
@@ -626,6 +627,7 @@ fn Sidebar() -> Element {
                 div { class: "nav-group",
                     NavButton { view: View::Recent, icon: "history", selected: player.view == View::Recent }
                     NavButton { view: View::Queue, icon: "queue", selected: player.view == View::Queue }
+                    NavButton { view: View::Stats, icon: "stats", selected: player.view == View::Stats }
                 }
                 pins::Pinned {}
                 plugins::ui::NavItems {}

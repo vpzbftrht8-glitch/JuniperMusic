@@ -1197,6 +1197,8 @@ pub struct Settings {
     pub mini_on_top: bool,
     pub start_page: StartPage,
     pub confirm_queue: bool,
+    /// The numbers of the smart lists.
+    pub smart: crate::listening::Rules,
     pub confirm_exit: bool,
     /// The close button hides the window to the notification area.
     pub close_to_tray: bool,
@@ -1268,6 +1270,7 @@ impl Default for Settings {
             mini_on_top: false,
             start_page: StartPage::Home,
             confirm_queue: true,
+            smart: Default::default(),
             confirm_exit: false,
             close_to_tray: false,
             launch_at_startup: false,

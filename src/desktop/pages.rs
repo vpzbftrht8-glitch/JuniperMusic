@@ -27,6 +27,7 @@ mod cards;
 mod collection;
 mod queue;
 mod stage;
+mod stats;
 mod tracks;
 
 pub(super) use artist::{ArtistInfo, copy_music_link};
@@ -35,7 +36,7 @@ pub(super) use collection::shelf_title;
 pub(super) use collection::ZoomedCover;
 pub(super) use queue::ListeningPanel;
 pub(super) use stage::{KeptLyrics, LyricsStage};
-use self::{artist::*, cards::*, collection::*, queue::*, stage::*, tracks::*};
+use self::{artist::*, cards::*, collection::*, queue::*, stage::*, stats::*, tracks::*};
 pub(super) use tracks::LibraryOrder;
 
 
@@ -99,6 +100,9 @@ pub(super) fn Content() -> Element {
                 super::plugins::ui::Page { plugin }
             } else if view == View::Queue {
                 Queue {}
+            } else if view == View::Stats {
+                h1 { {view.title()} }
+                Stats {}
             } else if view == View::ForYou && matches!(player.connection, Connection::SignedOut { embedded_auth: true }) {
                 section { class: "welcome",
                     div { class: "welcome-art", "aria-hidden": "true",
@@ -301,6 +305,9 @@ fn PageBody(page: VisiblePage, view: View, tab: LibraryTab) -> Element {
                     }
                 }
             }
+        }
+        if home {
+            MixShelf {}
         }
         if content_empty {
             p { class: "empty", {t("В этом разделе пока нет музыки.")} }

@@ -55,6 +55,8 @@ pub enum Event {
     Storefronts(Result<Vec<Storefront>, ApiError>),
     Playback(u64, State),
     PlayFailed(u64, &'static str),
+    Listening(u64, Box<crate::listening::report::Report>),
+    Mixes(u64, Vec<crate::listening::Mix>),
     /// The songs of the queue Apple Music no longer plays, each with what could stand in,
     /// and how many were looked at.
     QueueChecked(u64, Result<(Vec<(Track, Vec<Track>)>, usize), ApiError>),
@@ -97,6 +99,9 @@ pub enum Command {
     RetryCatalog,
     Prewarm(bool),
     CheckQueue(u64, Vec<Track>),
+    /// Gathers the statistics page.
+    Listening(u64, Box<crate::listening::report::Ask>),
+    Mixes(u64, Box<crate::listening::report::Ask>),
     /// Looks for the new ID of a song the catalog no longer has.
     Relink(u64, Box<Track>),
     /// Asks for the lyrics of a song AutoMix may mix, and tells the core where it is sung.
@@ -481,6 +486,23 @@ impl Actor {
             Command::Lyrics(..)
             | Command::Vocals(..)
             | Command::CoverTone(_) => self.lyrics_command(command),
+            Command::Listening(request, ask) => {
+                let catalog = self.catalog.clone();
+                let events = self.events.clone();
+                tokio::spawn(async move {
+                    let report = crate::listening::report::report(catalog.as_deref(), *ask).await;
+                    events.send(Event::Listening(request, Box::new(report)));
+                });
+            }
+            Command::Mixes(request, ask) => {
+                let Some(catalog) = self.catalog.clone() else { return };
+                let events = self.events.clone();
+                tokio::spawn(async move {
+                    let mixes = tokio::time::timeout(Duration::from_secs(120), crate::listening::report::mixes(&catalog, *ask))
+                        .await.unwrap_or_default();
+                    events.send(Event::Mixes(request, mixes));
+                });
+            }
             Command::CheckQueue(request, tracks) => {
                 let catalog = self.catalog.clone();
                 let events = self.events.clone();

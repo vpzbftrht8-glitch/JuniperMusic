@@ -295,6 +295,7 @@ pub(super) fn view_key(view: View) -> String {
         View::Library => "library".into(),
         View::Favorites => "favorites".into(),
         View::Queue => "queue".into(),
+        View::Stats => "stats".into(),
         View::Recent => "recent".into(),
         View::Settings | View::Connections => "settings".into(),
         View::Collection | View::ArtistSection(_) => "collection".into(),
@@ -310,6 +311,7 @@ fn view_for(key: &str) -> Option<View> {
         "library" => View::Library,
         "favorites" => View::Favorites,
         "queue" => View::Queue,
+        "stats" => View::Stats,
         "recent" => View::Recent,
         "settings" => View::Settings,
         _ => return None,
@@ -799,6 +801,19 @@ impl Host {
         if self.queued.len() < 64 {
             self.queued.push((plugin, event));
         }
+    }
+
+    /// The Last.fm account a turned-on scrobbling extension is signed in to, bundled or not.
+    pub fn lastfm_account(&self, states: &std::collections::BTreeMap<String, PluginState>) -> Option<crate::listening::Account> {
+        self.packages.iter()
+            .filter(|plugin| plugin.manifest.id.contains("lastfm")
+                && states.get(&plugin.manifest.id).is_some_and(|state| state.enabled))
+            .find_map(|plugin| {
+                let key = plugin.settings(states.get(&plugin.manifest.id)).get("api_key")?.as_str()?.trim().to_owned();
+                let stored: Map<String, Value> = serde_json::from_slice(&std::fs::read(self.storage_file(plugin)?).ok()?).ok()?;
+                let user = stored.get("session")?.get("name")?.as_str()?.to_owned();
+                (!key.is_empty() && !user.is_empty()).then_some(crate::listening::Account { user, key })
+            })
     }
 
     fn storage_file(&self, plugin: &Plugin) -> Option<PathBuf> {

@@ -733,3 +733,50 @@ fn the_saved_ttml_window_opens_over_the_full_screen_lyrics() {
     doc.settle();
     assert!(!ui.player.peek().ttml_manager, "the window takes the click, above the lyrics");
 }
+
+#[test]
+fn the_statistics_page_lays_out_its_tiles_lists_and_rules() {
+    use crate::listening::{Summary, Top, report::{Group, Report, Week}};
+    let runtime = runtime();
+    let _runtime = runtime.enter();
+    let mut player = app_player();
+    player.state.status = Playback::Paused;
+    let song = |n: u32| Track { id: n.to_string(), store: "us".into(), title: format!("Song {n}"), artist: format!("Artist {n}"), duration: 180_000, ..Track::default() };
+    let top = |n: u32, people: &[&str]| Top { name: format!("Song {n}"), artist: format!("Artist {n}"), plays: 12 - n, track: Some(song(n)), people: people.iter().map(|p| (*p).into()).collect(), ..Top::default() };
+    let summary = Summary { minutes: 412, artists: vec![top(1, &[])], songs: vec![top(2, &[])], albums: vec![top(3, &[])] };
+    player.statistics.report = Some(Arc::new(Report {
+        user: Some("listener".into()),
+        week: Week { start: 1_798_000_000, summary: summary.clone(), plays: 90 },
+        month: summary.clone(),
+        earlier: vec![Week { start: 1_797_400_000, summary: summary.clone(), plays: 74 }],
+        group: Some(Group { place: 2, size: 5, artists: vec![top(1, &["anna", "bob"])], songs: vec![top(2, &["anna"])] }),
+        library: (1..=4).map(song).collect(),
+        ..Report::default()
+    }));
+    let (mut doc, ui) = open_with(player, 1100, 1500);
+    doc.update(|| ui.update(|p| p.view = super::super::super::player::View::Stats));
+    doc.settle();
+    assert_eq!(doc.rects(".stats-tile").len(), 5);
+    assert_eq!(doc.rects(".stats-card").len(), 3);
+    assert_eq!(doc.rects(".stats-week").len(), 1);
+    for tile in doc.rects(".stats-tile") {
+        assert!(tile.width > 150.0 && tile.height < 400.0);
+    }
+    doc.screenshot("statistics-top");
+    assert_eq!(doc.rects(".stats .track-row").len(), 4, "the whole library has not been heard");
+
+    doc.update(|| ui.update(|p| {
+        let tracks: Vec<_> = (1..=4).map(song).collect();
+        p.statistics.set_mixes((1..=5).map(|n| crate::listening::Mix {
+            tracks: tracks.clone(),
+            artists: vec![format!("Artist {n}"), "Another artist".into(), "A third one".into()],
+        }).collect());
+        p.view = super::super::super::player::View::ForYou;
+        p.page = Some(Ok(Arc::new(crate::catalog::Page::default())));
+        p.changed();
+    }));
+    doc.settle();
+    doc.screenshot("daily-mixes");
+    assert_eq!(doc.rects(".mixes .music-card").len(), 5);
+    assert_eq!(doc.rects(".mixes .mix-save").len(), 5);
+}

@@ -13,6 +13,7 @@ mod listen_together;
 mod i18n;
 mod instance;
 mod journal;
+mod listening;
 mod lyrics;
 mod model;
 mod motion;

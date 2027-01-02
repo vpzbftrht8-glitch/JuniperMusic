@@ -11,6 +11,9 @@ All notable changes to Juniper Music are listed here. The format follows
 
 ### Added
 - A check of the queue for unavailable songs, with replacements to choose from.
+- A statistics page, with your Last.fm history and a comparison with the people you follow.
+- Smart lists: not heard in a while, recently added and often skipped.
+- Daily Mixes on the home page, made from what you listen to.
 
 ### Changed
 - The search shows matches from your library before Apple Music answers.

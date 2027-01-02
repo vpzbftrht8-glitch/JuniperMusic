@@ -1074,3 +1074,45 @@ select, input:not([type="range"], [type="checkbox"], [type="search"]) {
 [data-collapsed="true"] .sidebar .pinned-inside { padding-inline-start: 0; }
 .folder-dialog { display: flex; gap: 10px; }
 .folder-dialog input { flex: 1; min-width: 0; }
+
+/* The statistics page and the Daily Mixes. */
+.stats-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.stats-head p { margin: 0; }
+.stats-head button { margin-left: auto; }
+.stats-tiles { display: flex; flex-wrap: wrap; gap: 12px; }
+.stats-tile, .stats-card {
+    display: flex; flex: 1 1 240px; flex-direction: column; gap: 6px; min-width: 0;
+    padding: 14px; border-radius: 12px; background: var(--surface);
+}
+.stats-tile h3, .stats-card h3 { margin: 0 0 4px; font-size: 13px; }
+.stats-number { font-size: 40px; line-height: 1.1; }
+.stats-card { color: #fff; }
+.stats-card.first { background: #3f5fb8; }
+.stats-card.second { background: #8a4a9e; }
+.stats-card.third { background: #2f7d68; }
+.stats-card strong, .stats-card > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.stats-card .cover.stats-art { width: 120px; height: 120px; flex: none; }
+.stats-row {
+    display: flex; align-items: center; gap: 10px; width: 100%; min-width: 0; padding: 4px; border: 0;
+    border-radius: 8px; background: transparent; color: inherit; font: inherit; text-align: left;
+}
+.stats-row:not([disabled]):hover { background: var(--hover); }
+.stats-row[disabled] { opacity: 1; }
+.stats-row .cover.stats-thumb, .stats-row .cover.stats-face { width: 44px; height: 44px; flex: none; }
+.cover.stats-face { border-radius: 50%; }
+.stats-letter {
+    display: flex; flex: none; align-items: center; justify-content: center; width: 44px; height: 44px;
+    border-radius: 50%; background: var(--raised); color: var(--muted); font-weight: 700;
+}
+.stats-letter.small { width: 22px; height: 22px; font-size: 11px; }
+.stats-copy { display: flex; flex: 1 1 0; flex-direction: column; min-width: 0; }
+.stats-copy strong, .stats-copy span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.stats-copy span { color: var(--muted); font-size: 12px; }
+.stats-people { display: flex; flex: none; gap: 2px; }
+.stats-weeks { display: flex; flex-direction: column; gap: 6px; }
+.stats-week { display: flex; align-items: center; gap: 12px; padding: 6px 10px; border-radius: 10px; background: var(--surface); }
+.stats-range { width: 100px; flex: none; font-size: 12px; }
+.stats-week .stats-row { flex: 1 1 0; }
+.stats-rules, .stats-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 10px 0; }
+.mix-save { margin-top: 4px; }
+.stats-rules .tabs { margin: 0; padding: 0; }

@@ -27,7 +27,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
 tempfile = "3"
-time = { version = "0.3", features = ["parsing"] }
+time = { version = "0.3", features = ["parsing", "local-offset"] }
 unicode-segmentation = "1"
 vello = { version = "=0.6.0", default-features = false }
 # Sandboxed WebAssembly interpreter for the logic of third-party plugins (desktop::plugins).

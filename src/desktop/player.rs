@@ -68,6 +68,7 @@ pub(super) enum View {
     Favorites,
     Queue,
     Recent,
+    Stats,
     /// Every item of one shelf of the home page, by its place there.
     HomeSection(u8),
     Settings,
@@ -84,6 +85,7 @@ impl View {
             Self::Browse => t("Обзор"),
             Self::ForYou | Self::HomeSection(_) => t("Главная"),
             Self::Library => t("Медиатека"),
+            Self::Stats => t("Статистика"),
             Self::Favorites => t("Избранное"),
             Self::Queue => t("Очередь"),
             Self::Recent => t("Недавно слушали"),
@@ -325,6 +327,7 @@ pub(super) struct Player {
     /// The listener's check of the queue for songs Apple Music no longer plays.
     pub(super) queue_check: Option<QueueCheck>,
     queue_checks: u64,
+    pub(super) statistics: super::statistics::Statistics,
     /// When playback stops by itself; set from the player's menu, for this run only.
     pub(super) sleep: Option<SleepTimer>,
     /// The action whose new hotkey the settings wait for.
@@ -416,6 +419,7 @@ impl Player {
             StartPage::Browse => View::Browse,
             StartPage::Library => View::Library,
         };
+        let statistics = super::statistics::Statistics::new(&file);
         let mut player = Self {
             engine,
             connection,
@@ -457,6 +461,7 @@ impl Player {
             relinking_failed: None,
             queue_check: None,
             queue_checks: 0,
+            statistics,
             sleep: None,
             hotkey_capture: None,
             logged_playback: None,
@@ -575,6 +580,9 @@ impl Player {
         });
         self.page_query.clone_from(&query);
         self.refresh_artist_data();
+        if matches!(query, Some(ViewQuery::ForYou)) {
+            self.refresh_mixes();
+        }
         self.send(Command::Page(self.request, query, force));
     }
 
@@ -753,7 +761,7 @@ impl Player {
                     self.pass_into(&state.track_id);
                 }
                 if state.status == Playback::Playing && self.logged_playback != Some(generation) && self.radio.is_none() {
-                    self.settings.queue.log_playback();
+                    self.log_play();
                     self.logged_playback = Some(generation);
                     self.changed();
                 }
@@ -772,6 +780,8 @@ impl Player {
                     self.finish_song(false);
                 }
             }
+            Event::Listening(request, report) => self.receive_statistics(request, *report),
+            Event::Mixes(request, mixes) => self.receive_mixes(request, mixes),
             Event::QueueChecked(request, result) => {
                 let Some(check) = self.queue_check.as_mut().filter(|check| check.request == request) else { return };
                 check.running = false;
@@ -1045,6 +1055,9 @@ impl Player {
             self.view = target;
             self.artist_info = false;
             self.refresh();
+            if target == View::Stats {
+                self.refresh_statistics(false);
+            }
         }
     }
 
@@ -1324,6 +1337,7 @@ impl Player {
         if matches!(self.confirmation, Some(Confirmation::RemovePlaylist(_))) { self.confirmation = None; }
         self.wave_pending = false;
         self.queue_check = None;
+        self.forget_statistics();
         self.request += 1;
         self.pages.clear();
         self.page_query = None;
@@ -2499,6 +2513,9 @@ impl Player {
 
     /// The song being heard is left before its end.
     pub(super) fn report_left(&mut self, reason: crate::catalog::PlayEndReason) {
+        if matches!(reason, crate::catalog::PlayEndReason::TrackSkipped) {
+            self.log_left();
+        }
         let records = self.play_activity.on_skipped(reason, self.position(), now_ms());
         self.report_plays(records);
     }

@@ -99,7 +99,7 @@ impl Catalog {
     }
 
     /// The stations of all the seeds, mixed. One that fails or is slow is left out.
-    async fn similar_to_all(&self, seeds: &[Track]) -> Option<Vec<Track>> {
+    pub(crate) async fn similar_to_all(&self, seeds: &[Track]) -> Option<Vec<Track>> {
         let one = async |at: usize| match seeds.get(at) {
             Some(seed) => tokio::time::timeout(Duration::from_secs(5), self.similar_tracks(seed))
                 .await.ok().and_then(Result::ok).unwrap_or_default(),

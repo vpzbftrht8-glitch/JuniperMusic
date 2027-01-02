@@ -19,6 +19,7 @@ mod pages;
 mod playlists;
 mod recovery;
 mod relink;
+mod listening;
 mod search;
 mod snapshot;
 mod stations;
