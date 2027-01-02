@@ -780,3 +780,27 @@ fn the_statistics_page_lays_out_its_tiles_lists_and_rules() {
     assert_eq!(doc.rects(".mixes .music-card").len(), 5);
     assert_eq!(doc.rects(".mixes .mix-save").len(), 5);
 }
+
+#[test]
+fn a_star_on_the_row_under_the_pointer_likes_the_song() {
+    let runtime = runtime();
+    let _runtime = runtime.enter();
+    let mut player = app_player();
+    player.state.status = Playback::Paused;
+    player.settings.queue.upcoming = (2..=4)
+        .map(|n| Track { id: n.to_string(), store: "us".into(), title: format!("Song {n}"), artist: "Artist".into(), duration: 180_000, ..Track::default() })
+        .collect();
+    let (mut doc, ui) = open_with(player, 1100, 720);
+    doc.update(|| ui.update(|p| p.view = super::super::super::player::View::Queue));
+    doc.settle();
+    let stars = doc.rects(".content .track-row .row-favorite");
+    assert_eq!(stars.len(), 3);
+    let rows = doc.rects(".content .track-row");
+    for (star, row) in stars.iter().zip(&rows) {
+        assert!(star.width >= 20.0 && star.y >= row.y && star.x + star.width <= row.x + row.width + 1.0);
+    }
+    let row = &rows[1];
+    doc.hover(row.x + 100.0, row.y + row.height / 2.0);
+    doc.settle();
+    doc.screenshot("row-favorite");
+}

@@ -9,6 +9,9 @@ All notable changes to Juniper Music are listed here. The format follows
 
 ## [0.3.3] - 2027-01-02
 
+### Added
+- A star on the song under the pointer, to add it to your Apple Music favorites.
+
 ### Changed
 - The app counts a song in its own statistics once you have heard it through.
 - The statistics page says why Last.fm did not answer.

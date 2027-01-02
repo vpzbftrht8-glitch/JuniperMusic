@@ -319,10 +319,16 @@ pub(super) fn TrackRow(
                     span { class: "track-plays", title: "{source}", "{plays}" }
                 }
             }
-            ContextMenu { scope: menu, label: t("Действия с треком"), class: "track-menu",
-                TrackMenu { track: track.clone(), queue_index: queue.then_some(index),
-                    playlist_index: editable.then_some(index),
-                    library: menu_order.map(|order| (order, position)),
+            div { class: "track-actions",
+                // Shown while the row is pointed at; songs outside the catalog cannot be liked.
+                if FavoriteKey::song(&track).is_some() {
+                    FavoriteButton { class: "row-favorite", target: FavoriteTarget::Song(track.clone()) }
+                }
+                ContextMenu { scope: menu, label: t("Действия с треком"), class: "track-menu",
+                    TrackMenu { track: track.clone(), queue_index: queue.then_some(index),
+                        playlist_index: editable.then_some(index),
+                        library: menu_order.map(|order| (order, position)),
+                    }
                 }
             }
         }

@@ -627,14 +627,14 @@ time { font-variant-numeric: tabular-nums; }
 [data-compact="true"] .track-list { --row-height: 37px; }
 [data-compact="true"] .song-table { --row-height: 30px; }
 .track-grid {
-    display: grid; grid-template-columns: 24px minmax(0, 1.9fr) 58px minmax(0, 1fr) minmax(0, 1.1fr) 28px;
+    display: grid; grid-template-columns: 24px minmax(0, 1.9fr) 58px minmax(0, 1fr) minmax(0, 1.1fr) 58px;
     align-items: center; min-width: 0; gap: 8px; padding-inline: 6px;
 }
 /* The time ends a little before the artist, as in Apple Music's lists, so the two never read
    as one caption. */
 .track-list:not(.album-tracks, .song-table, .playlist-tracks) .track-duration { text-align: right; padding-right: 14px; }
-.song-table .track-grid { grid-template-columns: 24px minmax(0, 1.9fr) 48px minmax(0, 1fr) minmax(0, 1fr) minmax(79px, .8fr) minmax(0, .7fr) minmax(80px, .7fr) 28px; }
-.album-tracks .track-grid { grid-template-columns: 24px minmax(0, 1fr) 45px 42px 28px; }
+.song-table .track-grid { grid-template-columns: 24px minmax(0, 1.9fr) 48px minmax(0, 1fr) minmax(0, 1fr) minmax(79px, .8fr) minmax(0, .7fr) minmax(80px, .7fr) 58px; }
+.album-tracks .track-grid { grid-template-columns: 24px minmax(0, 1fr) 45px 42px 58px; }
 .track-badges { display: flex; justify-content: flex-end; gap: 4px; color: var(--accent-text); }
 .track-badges .glyph { width: 15px; height: 15px; }
 .track-added { color: var(--muted); font-size: var(--type-secondary); line-height: var(--line-secondary); font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -688,6 +688,12 @@ time { font-variant-numeric: tabular-nums; }
 .album-tracks .track-caption { display: block; }
 .song-table .track-genre { display: block; }
 .track-menu > .icon-button { width: 28px; height: 29px; }
+.track-actions { display: flex; align-items: center; justify-content: flex-end; gap: 2px; }
+.track-actions .row-favorite { width: 28px; height: 29px; flex: none; opacity: 0; }
+.track-row:hover .row-favorite, .track-row:focus-within .row-favorite { opacity: 1; }
+.row-favorite[data-active="true"] { color: var(--accent-text); }
+/* The button takes over from the mark while the row is pointed at. */
+.track-row:hover .track-badges { visibility: hidden; }
 .album-tracks .track-menu > .icon-button { color: var(--text); }
 .track-name:hover:not([disabled]) .track-title, .track-artist:hover:not([disabled]), .track-album:hover:not([disabled]) { text-decoration: underline; }
 .more-tracks { margin-top: 14px; }
@@ -745,7 +751,7 @@ time { font-variant-numeric: tabular-nums; }
 }
 .playlist-hero .collection-play:hover:not([disabled]) { background: color-mix(in srgb, var(--play-background) 86%, var(--bg)); }
 .playlist-tracks { --row-height: 53px; margin-left: -26px; }
-.playlist-tracks .track-grid { padding: 0; grid-template-columns: 18px minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 1.1fr) 48px 32px; }
+.playlist-tracks .track-grid { padding: 0; grid-template-columns: 18px minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 1.1fr) 48px 62px; }
 .playlist-tracks .track-columns { color: var(--muted); font-size: var(--type-secondary); font-weight: var(--weight-semibold); }
 .playlist-tracks .track-index { min-height: 28px; display: flex; align-items: center; justify-content: center; }
 .playlist-tracks .cover { width: 40px; height: 40px; }
@@ -754,7 +760,7 @@ time { font-variant-numeric: tabular-nums; }
 .album-footer { color: var(--muted); font-size: var(--type-secondary); line-height: 18px; }
 .listen-panel { position: relative; width: var(--listen-panel-width, clamp(253px, 28vw, 354px)); padding: 10px 10px 22px; background: var(--surface); border-inline-start: 1px solid var(--border); }
 .listen-panel h1 { font-size: var(--type-title); line-height: var(--line-title); letter-spacing: var(--track-title); margin-bottom: 8px; }
-.listen-panel .track-row { grid-template-columns: minmax(0, 1fr) 30px 28px; gap: 4px; padding: 0 2px; }
+.listen-panel .track-row { grid-template-columns: minmax(0, 1fr) 30px 58px; gap: 4px; padding: 0 2px; }
 .listen-panel .track-row :is(.track-index, .track-artist, .track-album) { display: none; }
 .listen-panel .track-caption { display: block; font-size: var(--type-caption); line-height: var(--line-caption); }
 .queue-header, .queue-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 9px; }
@@ -1018,14 +1024,14 @@ select, input:not([type="range"], [type="checkbox"], [type="search"]) {
     .titlebar { gap: 5px; }
 }
 @container (max-width: 690px) {
-    .song-table .track-grid { grid-template-columns: 20px minmax(0, 1.7fr) 41px minmax(0, 1fr) minmax(0, 1fr) 79px 70px 28px; gap: 6px; }
+    .song-table .track-grid { grid-template-columns: 20px minmax(0, 1.7fr) 41px minmax(0, 1fr) minmax(0, 1fr) 79px 70px 58px; gap: 6px; }
     .song-table :is(.column-5, .track-genre) { display: none; }
 }
 @container (max-width: 515px) {
     .featured-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .track-list:not(.album-tracks, .song-table) .track-grid { grid-template-columns: 20px minmax(0, 1.5fr) 36px minmax(0, 1fr) 28px; gap: 5px; }
+    .track-list:not(.album-tracks, .song-table) .track-grid { grid-template-columns: 20px minmax(0, 1.5fr) 36px minmax(0, 1fr) 58px; gap: 5px; }
     .track-list:not(.album-tracks, .song-table) .track-duration { padding-right: 0; }
-    .song-table .track-grid { grid-template-columns: 17px minmax(0, 1.4fr) 34px minmax(0, 1fr) 73px 57px 27px; gap: 5px; }
+    .song-table .track-grid { grid-template-columns: 17px minmax(0, 1.4fr) 34px minmax(0, 1fr) 73px 57px 55px; gap: 5px; }
     .track-grid :is(.column-3, .track-album) { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { .cover > video { display: none; } }

@@ -1,7 +1,7 @@
 use super::{
     Modal, Ui,
     controls::{
-        CollectionMenu, ContextMenu, Glyph, IconButton, Loading, Placeholder, TrackMenu,
+        CollectionMenu, ContextMenu, FavoriteButton, Glyph, IconButton, Loading, Placeholder, TrackMenu,
     },
     media::{Cover, playlist_art},
     player::{
