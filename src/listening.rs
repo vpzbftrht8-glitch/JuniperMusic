@@ -80,14 +80,6 @@ impl Log {
         self.save();
     }
 
-    /// The song that plays was left early.
-    pub fn skip(&mut self, id: &str) {
-        if let Some(last) = self.plays.last_mut().filter(|play| play.id == id && !play.skipped) {
-            last.skipped = true;
-            self.save();
-        }
-    }
-
     fn save(&self) {
         let Some(file) = self.file.clone() else { return };
         let Ok(json) = serde_json::to_vec(&self.plays) else { return };

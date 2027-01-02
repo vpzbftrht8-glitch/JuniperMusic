@@ -1,7 +1,7 @@
 //! The statistics page, its smart lists, and the Daily Mixes of the home page.
 
 use super::*;
-use crate::listening::{self, Smart, Top, report::{Report, Week}};
+use crate::listening::{self, Smart, Top, report::{Refusal, Report, Week}};
 
 fn plays(count: u32) -> String {
     tn(u64::from(count), "{n} прослушивание|{n} прослушивания|{n} прослушиваний")
@@ -60,8 +60,14 @@ pub(super) fn Stats() -> Element {
                     p { class: "subtle",
                         if let Some(user) = &report.user {
                             {tf("История Last.fm: {}", &[user])}
-                        } else if report.unreachable {
-                            {t("Last.fm не ответил — показана история приложения")}
+                        } else if let Some(Refusal(code)) = report.unreachable {
+                            if code == Some(Refusal::HIDDEN) {
+                                {t("Last.fm скрывает вашу историю. Отключите «Hide recent listening information» в настройках приватности Last.fm. Пока показана история приложения.")}
+                            } else if let Some(code) = code {
+                                {tf("Last.fm ответил ошибкой {} — показана история приложения", &[&code])}
+                            } else {
+                                {t("Last.fm не ответил — показана история приложения")}
+                            }
                         } else {
                             {t("По истории этого приложения")}
                         }

@@ -1,6 +1,7 @@
 //! Gathers what the statistics page and the Daily Mixes show.
 
 use super::*;
+pub use super::lastfm::Refusal;
 use crate::catalog::Catalog;
 
 /// What the player knows when it asks.
@@ -34,7 +35,7 @@ pub struct Report {
     /// The account the history came from; `None` when it is the app's own log.
     pub user: Option<String>,
     /// A linked account did not answer.
-    pub unreachable: bool,
+    pub unreachable: Option<Refusal>,
     pub offset: i32,
     pub week: Week,
     pub month: Summary,
@@ -51,7 +52,7 @@ const WEEK: i64 = 7 * DAY;
 struct History {
     plays: Vec<Play>,
     user: Option<String>,
-    unreachable: bool,
+    unreachable: Option<Refusal>,
 }
 
 fn client() -> Option<reqwest::Client> {
@@ -60,7 +61,7 @@ fn client() -> Option<reqwest::Client> {
 
 /// The Last.fm history when there is one to read, otherwise the app's own.
 async fn history(ask: &Ask, library: &[Track], from: i64) -> History {
-    let mut unreachable = false;
+    let mut unreachable = None;
     let mut found = None;
     if let Some(account) = &ask.account && let Some(client) = client() {
         let (history, lengths) = tokio::join!(
@@ -68,7 +69,7 @@ async fn history(ask: &Ask, library: &[Track], from: i64) -> History {
             lastfm::lengths(&client, account),
         );
         match history {
-            Some((mut plays, _)) => {
+            Ok((mut plays, _)) => {
                 let key = |artist: &str, title: &str| (artist.to_lowercase(), title.to_lowercase());
                 let known: HashMap<_, _> = library.iter().map(|track| (key(&track.artist, &track.title), track)).collect();
                 let logged: HashMap<_, _> = ask.log.iter().map(|play| (key(&play.artist, &play.title), play)).collect();
@@ -89,7 +90,7 @@ async fn history(ask: &Ask, library: &[Track], from: i64) -> History {
                 }
                 found = Some(plays);
             }
-            None => unreachable = true,
+            Err(refusal) => unreachable = Some(refusal),
         }
     }
     match found {
@@ -132,7 +133,7 @@ async fn group(account: &Account, mine: &[Play], from: i64, own_minutes: u64) ->
     for some in people.chunks(4) {
         let one = async |at: usize| {
             let name = some.get(at)?;
-            let (plays, total) = lastfm::history(&client, account, name, from, 1).await?;
+            let (plays, total) = lastfm::history(&client, account, name, from, 1).await.ok()?;
             Some((name.clone(), plays, total))
         };
         let (a, b, c, d) = tokio::join!(one(0), one(1), one(2), one(3));

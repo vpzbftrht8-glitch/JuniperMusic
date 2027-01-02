@@ -1,6 +1,6 @@
 //! The player's side of the statistics and the Daily Mixes: what is logged, asked for and kept.
 
-use super::player::Player;
+use super::player::{Player, View};
 use crate::{
     engine::Command,
     listening::{self, Log, Mix, Play, report::{Ask, Report}},
@@ -26,8 +26,14 @@ pub(super) struct Statistics {
     asked: Option<Instant>,
     mixes: Mixes,
     mixes_asked: Option<(u64, i64, String)>,
+    mixes_tried: Option<Instant>,
+    /// The song being heard, not yet counted, and how far into it the listener got.
+    hearing: Option<(Play, u64)>,
     folder: Option<PathBuf>,
 }
+
+/// Mixes that came out empty are asked for again after this long.
+const RETRY: Duration = Duration::from_secs(600);
 
 /// A report is shown again for this long before it is gathered anew.
 const FRESH: Duration = Duration::from_secs(300);
@@ -54,22 +60,46 @@ impl Statistics {
 }
 
 impl Player {
-    /// Counts the song that starts to be heard.
+    /// A song starts to be heard. It counts only once it has been heard through.
     pub(super) fn log_play(&mut self) {
         self.settings.queue.log_playback();
-        if let Some(track) = self.settings.queue.current.as_ref().filter(|track| track.playable()) {
-            self.statistics.log.add(Play::of(track, listening::now()));
+        self.statistics.hearing = self.settings.queue.current.as_ref()
+            .filter(|track| track.playable())
+            .map(|track| (Play::of(track, listening::now()), 0));
+    }
+
+    /// Follows the song being heard and counts it near its very end.
+    pub(super) fn log_position(&mut self, position: u64) {
+        let Some((play, reached)) = &mut self.statistics.hearing else { return };
+        if self.settings.queue.current.as_ref().is_none_or(|track| track.id != play.id) {
+            return;
+        }
+        *reached = (*reached).max(position);
+        if play.duration > 0 && *reached >= play.duration / 10 * 9 {
+            self.log_heard();
         }
     }
 
-    /// The song was left: before its half it does not count as heard.
+    /// The song being heard is over, or as good as: it counts.
+    pub(super) fn log_heard(&mut self) {
+        let Some((play, _)) = self.statistics.hearing.take() else { return };
+        self.statistics.log.add(play);
+        // The statistics page gathers anew.
+        self.statistics.asked = None;
+        if self.view == View::Stats {
+            self.refresh_statistics(false);
+        }
+    }
+
+    /// The song was skipped: before its half that is remembered for the often skipped.
     pub(super) fn log_left(&mut self) {
         let position = self.position();
-        if let Some(track) = self.settings.queue.current.as_ref()
-            && position < track.duration / 2
+        self.log_position(position);
+        if let Some((mut play, reached)) = self.statistics.hearing.take()
+            && reached < play.duration / 2
         {
-            let id = track.id.clone();
-            self.statistics.log.skip(&id);
+            play.skipped = true;
+            self.statistics.log.add(play);
         }
     }
 
@@ -113,12 +143,14 @@ impl Player {
         let day = (ask.now + i64::from(ask.offset)).div_euclid(86_400);
         let user = ask.account.as_ref().map(|account| account.user.clone()).unwrap_or_default();
         let made = self.statistics.mixes.day == day && self.statistics.mixes.user == user;
-        let asked = self.statistics.mixes_asked.as_ref().is_some_and(|(_, of, by)| *of == day && *by == user);
+        let asked = self.statistics.mixes_asked.as_ref().is_some_and(|(_, of, by)| *of == day && *by == user)
+            && self.statistics.mixes_tried.is_some_and(|tried| tried.elapsed() < RETRY);
         if made || asked {
             return;
         }
         self.statistics.request += 1;
         self.statistics.mixes_asked = Some((self.statistics.request, day, user));
+        self.statistics.mixes_tried = Some(Instant::now());
         self.send(Command::Mixes(self.statistics.request, Box::new(ask)));
     }
 
@@ -161,12 +193,29 @@ mod tests {
     use super::*;
     use crate::{model::Track, model::Settings};
 
-    #[test]
-    fn a_song_left_early_is_marked_as_skipped() {
+    fn heard() -> Player {
         let mut player = Player::from_settings(Settings::default(), PathBuf::new(), None);
         player.settings.queue.current = Some(Track { id: "1".into(), store: "us".into(), duration: 200_000, ..Track::default() });
         player.log_play();
+        player
+    }
+
+    #[test]
+    fn a_song_left_early_is_marked_as_skipped() {
+        let mut player = heard();
         player.log_left();
         assert!(player.statistics.log.plays()[0].skipped);
+    }
+
+    #[test]
+    fn a_song_counts_only_once_heard_through() {
+        let mut player = heard();
+        player.log_position(150_000);
+        assert!(player.statistics.log.plays().is_empty());
+        player.log_position(181_000);
+        player.log_position(199_000);
+        player.log_left();
+        assert_eq!(player.statistics.log.plays().len(), 1);
+        assert!(!player.statistics.log.plays()[0].skipped);
     }
 }

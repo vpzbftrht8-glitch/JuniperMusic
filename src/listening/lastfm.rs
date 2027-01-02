@@ -5,20 +5,49 @@ use serde_json::Value;
 
 const API: &str = "https://ws.audioscrobbler.com/2.0/";
 
-/// `None` when Last.fm cannot be reached or refuses.
-async fn call(client: &reqwest::Client, account: &Account, method: &str, params: &[(&str, &str)]) -> Option<Value> {
+/// Why Last.fm gave no answer: its own error number, or nothing when it was not reached.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Refusal(pub Option<u64>);
+
+impl Refusal {
+    /// The account hides its recent listening from everyone but itself.
+    pub const HIDDEN: u64 = 17;
+}
+
+async fn ask_once(client: &reqwest::Client, account: &Account, method: &str, params: &[(&str, &str)]) -> Result<Value, Refusal> {
+    let unreached = |error: String| {
+        crate::journal::warn("listening", format!("Last.fm {method} failed: {error}"));
+        Refusal(None)
+    };
     let answer = client.get(API)
+        // Last.fm asks every application to say who it is.
+        .header(reqwest::header::USER_AGENT, concat!("JuniperMusic/", env!("CARGO_PKG_VERSION")))
         .query(&[("method", method), ("api_key", account.key.as_str()), ("format", "json")])
         .query(params)
-        .send().await.ok()?;
-    let bytes = crate::catalog::limited_body(answer, 4 * 1024 * 1024).await.ok()?;
-    let value: Value = serde_json::from_slice(&bytes).ok()?;
+        // The error's own text would show the address with the key in it.
+        .send().await.map_err(|error| unreached(error.without_url().to_string()))?;
+    let status = answer.status();
+    let bytes = crate::catalog::limited_body(answer, 4 * 1024 * 1024).await
+        .map_err(|_| unreached(format!("HTTP {status}")))?;
+    let value: Value = serde_json::from_slice(&bytes).map_err(|_| unreached(format!("HTTP {status}, not JSON")))?;
     match value.get("error") {
         Some(code) => {
             crate::journal::warn("listening", format!("Last.fm {method} answered error {code}"));
-            None
+            Err(Refusal(Some(number(code))))
         }
-        None => Some(value),
+        None => Ok(value),
+    }
+}
+
+/// Asks, and once more when Last.fm fails for a moment.
+async fn call(client: &reqwest::Client, account: &Account, method: &str, params: &[(&str, &str)]) -> Result<Value, Refusal> {
+    match ask_once(client, account, method, params).await {
+        // Not reached, or one of its passing faults.
+        Err(Refusal(None | Some(8 | 11 | 16 | 29))) => {
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            ask_once(client, account, method, params).await
+        }
+        answer => answer,
     }
 }
 
@@ -55,14 +84,20 @@ fn plays(answer: &Value) -> Vec<Play> {
 
 /// The history of `user` since `from`, newest pages first, and how many plays there are in all.
 pub(super) async fn history(client: &reqwest::Client, account: &Account, user: &str, from: i64, pages: u64)
-    -> Option<(Vec<Play>, u64)> {
+    -> Result<(Vec<Play>, u64), Refusal> {
     let from = from.to_string();
     let mut all = Vec::new();
     let mut total = 0;
     for page in 1..=pages {
         let page_text = page.to_string();
-        let answer = call(client, account, "user.getRecentTracks",
-            &[("user", user), ("from", &from), ("limit", "200"), ("page", &page_text)]).await?;
+        let answer = match call(client, account, "user.getRecentTracks",
+            &[("user", user), ("from", &from), ("limit", "200"), ("page", &page_text)]).await
+        {
+            Ok(answer) => answer,
+            // The newest pages are worth showing even when an older one fails.
+            Err(_) if page > 1 => break,
+            Err(refusal) => return Err(refusal),
+        };
         let attributes = &answer["recenttracks"]["@attr"];
         total = number(&attributes["total"]);
         all.extend(plays(&answer));
@@ -70,7 +105,7 @@ pub(super) async fn history(client: &reqwest::Client, account: &Account, user: &
             break;
         }
     }
-    Some((all, total))
+    Ok((all, total))
 }
 
 /// Song lengths in milliseconds by lowercase artist and title: the history has none.

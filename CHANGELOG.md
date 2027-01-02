@@ -7,6 +7,15 @@ All notable changes to Juniper Music are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.3.3] - 2027-01-02
+
+### Changed
+- The app counts a song in its own statistics once you have heard it through.
+- The statistics page says why Last.fm did not answer.
+
+### Fixed
+- Reading the Last.fm history is more reliable.
+
 ## [0.3.2] - 2027-01-02
 
 ### Added

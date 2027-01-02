@@ -767,6 +767,10 @@ impl Player {
                 }
                 self.state = state;
                 self.synced = Instant::now();
+                self.log_position(self.state.position);
+                if self.state.status == Playback::Ended {
+                    self.log_heard();
+                }
                 self.check_catalog_id();
                 self.follow_play();
                 if self.state.status != Playback::Buffering
@@ -2355,6 +2359,8 @@ impl Player {
     /// moves on as if the song had ended, without starting anything.
     fn pass_into(&mut self, id: &str) {
         let Some(told) = self.told_next.iter().find(|track| track.id == id).cloned() else { return };
+        // A transition may leave out the quiet end of the song; it was heard all the same.
+        self.log_heard();
         let records = self.play_activity.on_ended(now_ms());
         self.report_plays(records);
         let queue = &mut self.settings.queue;
