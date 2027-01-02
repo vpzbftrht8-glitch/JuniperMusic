@@ -60,6 +60,19 @@ func level(a, b Grid) (Grid, string) {
 	return b, ""
 }
 
+const sureOfPhrases = 0.25
+
+// boundary is the first beat from at, going by step, that starts a run of size beats counted
+// from the phrase start.
+func boundary(g Grid, at, step, size int) (int, bool) {
+	for i := at; i >= 0 && i < len(g.Beats) && (i-at)*(i-at) < size*size; i += step {
+		if ((i-g.Phrase)%size+size)%size == 0 {
+			return i, true
+		}
+	}
+	return 0, false
+}
+
 // Ends are the places the transition aims at.
 type Ends struct {
 	AudibleA, OutA float64 // where A's sound ends, and where it stops going
@@ -145,13 +158,19 @@ func choose(l Limits, e Ends, ga, gb Grid, va, vb Voice) Plan {
 		}
 		latest := lastDown(ga, e.OutA+ga.Period*0.5-float64(n)*ga.Period)
 		out := latest
-		// Prefer the start of an 8 bar phrase that is not much earlier.
+		// Leave where a part of the song ends: at the start of an 8 bar phrase when they
+		// are clearly heard, otherwise of half of one.
 		if ga.DownSure > 0.2 {
-			for i := latest; i >= 0 && i > latest-12; i -= 4 {
-				if ((i-ga.Phrase)%32+32)%32 == 0 {
-					out = i
-					break
-				}
+			if i, ok := boundary(ga, latest, -4, 32); ok && ga.PhraseSure >= sureOfPhrases {
+				out = i
+			} else if i, ok := boundary(ga, latest, -4, 16); ok {
+				out = i
+			}
+		}
+		// And come in where a part of the next one begins.
+		if gb.PhraseSure >= sureOfPhrases && gb.DownSure > 0.2 {
+			if i, ok := boundary(gb, jb, 4, 16); ok && gb.Beats[i]-e.StartB <= maxSkip {
+				jb = i
 			}
 		}
 		fits := out >= 0 && out+n < len(ga.Beats) && jb+n < len(gb.Beats)

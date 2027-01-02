@@ -299,3 +299,35 @@ func TestSeekInTheDecodedSongReopensOnlyTheOutput(t *testing.T) {
 		t.Fatal(state.Position)
 	}
 }
+
+// Only a window behind the listener is held, and the end of the song for the transition.
+func TestPlayedAudioIsLetGo(t *testing.T) {
+	b := newBuffer(4, 0)
+	b.window(100, 300)
+	ctx := context.Background()
+	for range 100 {
+		if err := b.append(ctx, make([]byte, 10*4)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func(at int64) {
+		if data, err := b.next(ctx, at, 10); err != nil || len(data) == 0 {
+			t.Fatal(at, len(data), err)
+		}
+	}
+	read(0)
+	if b.first() != 0 {
+		t.Fatal("let go of what is still to be played")
+	}
+	read(500)
+	if b.first() != 410 {
+		t.Fatal("window behind", b.first())
+	}
+	read(990)
+	if b.first() != 700 || b.bytes(700, 1000) == nil {
+		t.Fatal("the end must stay", b.first())
+	}
+	if b.bytes(0, 10) != nil {
+		t.Fatal("the start is gone")
+	}
+}

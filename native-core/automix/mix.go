@@ -142,8 +142,10 @@ func mixBeat(a, b *Audio, p Plan) Result {
 		if i < lead {
 			gainB = 0
 		}
-		s := clamp01((float64(i-lead) - swap + beat/2) / beat) // bass hands over
-		air := 0.6 * clamp01((x-0.5)*2)                        // A loses its top
+		// The basses change places in the half beat before the downbeat, so that the new
+		// kick lands whole and two basses are never heard through a beat.
+		s := clamp01((float64(i-lead) - swap + beat/2) / (beat / 2))
+		air := 0.6 * clamp01((x-0.5)*2) // A loses its top
 		for c := 0; c < 2; c++ {
 			j := 2*i + c
 			va := float64(outA[j]) - s*float64(lowA[j]) - air*float64(outA[j]-smoothA[j])
@@ -151,6 +153,7 @@ func mixBeat(a, b *Audio, p Plan) Result {
 			out[j] = float32(va*gainA + vb*gainB)
 		}
 	}
+	fill(out, a.Rate, lead, lead+overlap)
 	limit(out, a.Rate)
 	ramp = min(ramp, lead)
 	settled := after + a.Rate/25
@@ -198,6 +201,7 @@ func mixBass(a, b *Audio, end, entry float64) Result {
 			out[j] = (x[j]-swap*lx[j])*ga + (y[j]-(1-swap)*ly[j])*gb
 		}
 	}
+	fill(out, a.Rate, lead, lead+over)
 	return done(a, out, lead, over, stop, entry)
 }
 
@@ -216,6 +220,51 @@ func mixShort(a, b *Audio, end, entry, seconds float64) Result {
 		}
 	}
 	return done(a, out, lead, over, stop, entry)
+}
+
+// rms is the level of frames [from, to), as far as they exist.
+func rms(x []float32, from, to int) float64 {
+	from, to = max(from, 0), min(to, len(x)/2)
+	if to <= from {
+		return 0
+	}
+	var s float64
+	for _, v := range x[2*from : 2*to] {
+		s += float64(v) * float64(v)
+	}
+	return math.Sqrt(s / float64(2*(to-from)))
+}
+
+// fill lifts the overlap [from, to) where the two songs together come out quieter than they
+// are around it. It never turns anything down, and leaves both ends as they are.
+func fill(x []float32, rate, from, to int) {
+	around := int(context * float64(rate))
+	before, after := rms(x, from-around, from), rms(x, to, to+around)
+	step := rate / 4
+	n := (to - from) / step
+	if before == 0 || after == 0 || n < 2 {
+		return
+	}
+	need := make([]float64, n+1)
+	for k := range need {
+		need[k] = 1
+		if k > 0 && k < n {
+			at := from + k*step
+			want := before + (after-before)*float64(k)/float64(n)
+			need[k] = math.Max(1, math.Min(1.8, want/math.Max(1e-9, rms(x, at-step, at+step))))
+		}
+	}
+	// Smoothed, so that the lift is not heard as pumping.
+	gain := slices.Clone(need)
+	for k := 1; k < n; k++ {
+		gain[k] = (need[k-1] + need[k] + need[k+1]) / 3
+	}
+	for i := from; i < from+n*step; i++ {
+		k, part := (i-from)/step, float64((i-from)%step)/float64(step)
+		g := float32(gain[k] + (gain[k+1]-gain[k])*part)
+		x[2*i] *= g
+		x[2*i+1] *= g
+	}
 }
 
 // limit turns the volume down just around peaks that would clip.

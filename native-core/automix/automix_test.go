@@ -104,3 +104,70 @@ func TestTwoVoicesGetAShortCrossfade(t *testing.T) {
 		t.Fatal("one voice alone changes nothing", x.Kind)
 	}
 }
+
+// The two songs together never come out much quieter than they are on their own.
+func TestTransitionsDoNotDip(t *testing.T) {
+	for _, bpm := range [][2]float64{{120, 124}, {92, 140}} {
+		tail, head := song(120, bpm[0], 0, 0), song(120, bpm[1], 0, 0)
+		x, ok := Auto(tail, head, 200, nil, nil)
+		if !ok {
+			t.Fatal("no transition")
+		}
+		usual := rms(tail.Data, 40*rate, 60*rate)
+		for at := 0; at+rate <= len(x.Mix)/2; at += rate / 2 {
+			if got := rms(x.Mix, at, at+rate); got < 0.75*usual {
+				t.Errorf("%s at %.1f s: %.3f of %.3f", x.Kind, float64(at)/rate, got, usual)
+			}
+		}
+	}
+}
+
+// Loud hats between the beats do not move the beats off the kick.
+func TestBeatsStayOnTheKick(t *testing.T) {
+	a := song(60, 120, 0, 0)
+	noise := rand.New(rand.NewPCG(7, 7))
+	for i := 0; i < a.Frames(); i++ {
+		in := math.Mod(float64(i)/rate+0.25, 0.5)
+		v := float32(math.Exp(-in*90) * (noise.Float64()*2 - 1) * 0.45)
+		a.Data[2*i] += v
+		a.Data[2*i+1] += v
+	}
+	g := analyze(a, 0, 60)
+	off := 0
+	for _, b := range g.Beats {
+		if d := math.Mod(b, 0.5); math.Min(d, 0.5-d) > 0.07 {
+			off++
+		}
+	}
+	if len(g.Beats) < 100 || off > len(g.Beats)/10 {
+		t.Fatalf("%d of %d beats off the kick", off, len(g.Beats))
+	}
+}
+
+func TestChangingChordsMarkTheBarsAndPhrases(t *testing.T) {
+	// Level kicks: only the chords say where bars and phrases start.
+	a := &Audio{rate, make([]float32, 64*rate*2)}
+	noise := rand.New(rand.NewPCG(3, 3))
+	roots := []float64{261.6, 349.2, 392.0, 293.7}
+	for i := 0; i < a.Frames(); i++ {
+		sec := float64(i) / rate
+		beat := int(sec / 0.5)
+		in := sec - float64(beat)*0.5
+		// One bar of a chord, and another key in every other phrase of 8 bars.
+		bar := (beat - 1) / 4
+		hz := roots[bar%4] * []float64{1, 1.189}[(bar/8)%2]
+		v := math.Exp(-in*30)*math.Sin(2*math.Pi*55*in)*0.6 + math.Exp(-in*200)*(noise.Float64()*2-1)*0.3 +
+			0.1*(math.Sin(2*math.Pi*hz*sec)+math.Sin(2*math.Pi*hz*1.5*sec))
+		a.Data[2*i], a.Data[2*i+1] = float32(v), float32(v)
+	}
+	g := extend(analyze(a, 0, 64))
+	// Bars begin half a second in, every two seconds.
+	at := g.Beats[g.Down]
+	if d := math.Mod(at-0.5+2, 2); math.Min(d, 2-d) > 0.1 {
+		t.Errorf("bar at %.2f", at)
+	}
+	phrase := g.Beats[((g.Phrase%32)+32)%32]
+	if d := math.Mod(phrase-0.5+16, 16); math.Min(d, 16-d) > 0.1 || g.PhraseSure < sureOfPhrases {
+		t.Errorf("phrase at %.2f, sure %.2f", phrase, g.PhraseSure)
+	}
+}

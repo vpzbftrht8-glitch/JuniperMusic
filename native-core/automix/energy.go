@@ -13,7 +13,7 @@ const (
 // intros and trailing outros are not.
 func full(a *Audio, from, to, quiet, sparse float64) []bool {
 	part := a.Slice(int(from*float64(a.Rate)), int(to*float64(a.Rate)))
-	onset, _, level := features(part)
+	onset, _, level, _ := features(part)
 	fps := float64(a.Rate) / hop
 	step, win := int(fps/2), int(fps*3)
 	var loud, busy []float64

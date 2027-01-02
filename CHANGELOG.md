@@ -7,7 +7,7 @@ All notable changes to Juniper Music are listed here. The format follows
 
 ## [Unreleased]
 
-## [0.3.2] - 2027-01-01
+## [0.3.2] - 2027-01-02
 
 ### Added
 - A check of the queue for unavailable songs, with replacements to choose from.
@@ -19,6 +19,8 @@ All notable changes to Juniper Music are listed here. The format follows
 - The search shows matches from your library before Apple Music answers.
 - When the queue ends, songs are picked from the whole list you were playing, not only its last song.
 - Adding a song to the queue no longer opens it.
+- AutoMix finds beats and song parts better, changes the bass more cleanly and no longer dips in volume.
+- Crossfade and AutoMix use less memory. Seeking back more than a minute may load the song again.
 
 ## [0.3.1] - 2027-01-01
 

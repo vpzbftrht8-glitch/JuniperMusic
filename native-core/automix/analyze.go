@@ -19,6 +19,7 @@ type Grid struct {
 	Down       int       // index of the first downbeat in Beats
 	DownSure   float64   // 0..1
 	Phrase     int       // index of the first downbeat that starts an 8 bar phrase
+	PhraseSure float64   // 0..1
 	Start, End float64   // where the sound really begins and ends
 	Loudness   float64   // RMS of the loud parts
 	Pulse      float64   // how strongly the attacks repeat at the tempo, 0..1
@@ -74,11 +75,66 @@ func fft(x []complex128) {
 	}
 }
 
-// features are the onset strength, the low-band onset strength and the loudness per hop.
-func features(a *Audio) (onset, low, level []float64) {
+// pitches is how strongly each of the twelve notes sounds at one moment.
+type pitches [12]float64
+
+func (p pitches) unit() pitches {
+	// What all twelve share is noise and drums, not a chord.
+	var floor float64
+	for _, v := range p {
+		floor += v / 12
+	}
+	var s float64
+	for i, v := range p {
+		p[i] = math.Max(0, v-floor)
+		s += p[i] * p[i]
+	}
+	if s > 0 {
+		for i := range p {
+			p[i] /= math.Sqrt(s)
+		}
+	}
+	return p
+}
+
+// apart is how unlike two harmonies are, 0..1.
+func apart(a, b pitches) float64 {
+	a, b = a.unit(), b.unit()
+	var s float64
+	for i := range a {
+		s += a[i] * b[i]
+	}
+	if s == 0 {
+		return 0
+	}
+	return math.Max(0, 1-s)
+}
+
+func harmony(frames []pitches) pitches {
+	var out pitches
+	for _, f := range frames {
+		for i, v := range f {
+			out[i] += v
+		}
+	}
+	return out
+}
+
+// features are the onset strength, the low-band onset strength, the loudness and the notes
+// per hop.
+func features(a *Audio) (onset, low, level []float64, notes []pitches) {
 	n := a.Frames()/hop + 1
 	onset, low, level = make([]float64, n), make([]float64, n), make([]float64, n)
 	lowBins := int(150 * win / float64(a.Rate))
+	notes = make([]pitches, n)
+	// The note each bin belongs to, for the part of the spectrum where chords are told apart.
+	class := make([]int, win/2)
+	for k := range class {
+		class[k] = -1
+		if hz := float64(k) * float64(a.Rate) / win; hz >= 200 && hz <= 2000 {
+			class[k] = (int(math.Round(12*math.Log2(hz/440)))%12 + 12) % 12
+		}
+	}
 	prev := make([]float64, win/2)
 	buf := make([]complex128, win)
 	// The attacks are measured as if every song were equally loud, so the same song gives
@@ -111,6 +167,9 @@ func features(a *Audio) (onset, low, level []float64) {
 				}
 			}
 			prev[k] = m
+			if c := class[k]; c >= 0 {
+				notes[f][c] += cmplx.Abs(buf[k])
+			}
 		}
 	}
 	// Remove the slowly changing floor so that only the attacks remain.
@@ -266,7 +325,7 @@ func analyze(a *Audio, from, to float64) Grid {
 	from = math.Max(0, from)
 	to = math.Min(to, float64(a.Frames())/float64(a.Rate))
 	part := a.Slice(int(from*float64(a.Rate)), int(to*float64(a.Rate)))
-	onset, low, level := features(part)
+	onset, low, level, notes := features(part)
 	fps := float64(a.Rate) / hop
 	g := Grid{Start: from, End: to, Loudness: quantile(level, 0.75)}
 	gate := math.Max(quantile(level, 0.9)*0.05, 0.001)
@@ -292,7 +351,13 @@ func analyze(a *Audio, from, to float64) Grid {
 		return g
 	}
 	g.Pulse = math.Max(0, (repeats(onset, lag)+repeats(onset, 2*lag)+repeats(onset, 4*lag))/3)
-	raw := track(onset[lo:hi], lag)
+	// The kick counts for more than the rest, so that the beats do not settle on loud
+	// off-beat hats.
+	driven := make([]float64, hi-lo)
+	for i := range driven {
+		driven[i] = onset[lo+i] + 2*low[lo+i]
+	}
+	raw := track(driven, lag)
 	if len(raw) < 8 {
 		return g
 	}
@@ -333,7 +398,12 @@ func analyze(a *Audio, from, to float64) Grid {
 			after := mean(level[j : lo+int(raw[i+1])+1])
 			change = math.Abs(after-before) / math.Max(1e-9, after+before)
 		}
-		phase[i%4] += kick + change*mean(low)*20
+		// Chords mostly change on the first beat of a bar.
+		turn := 0.0
+		if i > 0 && i+1 < len(raw) {
+			turn = apart(harmony(notes[lo+int(raw[i-1]):j]), harmony(notes[j:lo+int(raw[i+1])]))
+		}
+		phase[i%4] += kick + (change+2*turn)*mean(low)*20
 	}
 	total := phase[0] + phase[1] + phase[2] + phase[3]
 	for i := 1; i < 4; i++ {
@@ -345,20 +415,48 @@ func analyze(a *Audio, from, to float64) Grid {
 		g.DownSure = math.Max(0, math.Min(1, (phase[g.Down]/total-0.25)*8))
 	}
 
-	// Phrases: parts usually change every 8 bars.
-	var bars []float64
-	for i := g.Down; i+4 < len(raw); i += 4 {
-		bars = append(bars, mean(level[lo+int(raw[i]):lo+int(raw[i+4])+1]))
+	// Phrases: parts usually change every 8 bars, in how loud they are, in the bass or in
+	// the chords.
+	type bar struct {
+		level, low float64
+		notes      pitches
 	}
-	var jump [8]float64
-	for i := 1; i < len(bars); i++ {
-		jump[i%8] += math.Abs(bars[i] - bars[i-1])
+	var bars []bar
+	for i := g.Down; i+4 < len(raw); i += 4 {
+		from, to := lo+int(raw[i]), lo+int(raw[i+4])
+		bars = append(bars, bar{mean(level[from : to+1]), mean(low[from : to+1]), harmony(notes[from:to])})
+	}
+	usual, usualLow := math.Max(1e-9, mean(level[lo:hi])), math.Max(1e-9, mean(low[lo:hi]))
+	// Four bars are held against the next four, so that the chords going round within a
+	// part do not count as a change of part.
+	around := func(from, to int) (out bar) {
+		for _, b := range bars[from:to] {
+			out.level += b.level / float64(to-from)
+			out.low += b.low / float64(to-from)
+			for i, v := range b.notes {
+				out.notes[i] += v
+			}
+		}
+		return
+	}
+	var jump, seen [8]float64
+	for i := 4; i+4 <= len(bars); i++ {
+		before, after := around(i-4, i), around(i, i+4)
+		jump[i%8] += math.Abs(after.level-before.level)/usual +
+			math.Abs(after.low-before.low)/usualLow + apart(after.notes, before.notes)
+		seen[i%8]++
 	}
 	p := 0
-	for i := 1; i < 8; i++ {
+	for i := range jump {
+		jump[i] /= math.Max(1, seen[i])
 		if jump[i] > jump[p] {
 			p = i
 		}
+	}
+	// A true boundary stands far above the middle of the phrase it begins. Small
+	// differences are only noise, however they fall.
+	if jump[p] > 0.08 {
+		g.PhraseSure = math.Max(0, math.Min(1, (1-jump[(p+4)%8]/jump[p]-0.5)*2))
 	}
 	g.Phrase = g.Down + 4*p
 	return g

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"runtime/debug"
 	"time"
 
 	"github.com/InkCitrus/apple-music-native-core/automix"
@@ -26,6 +27,9 @@ const (
 	lateChange = time.Minute
 	// How far the next song is decoded before it starts to play.
 	nextAhead = automix.HeadSeconds + 30
+	// Seconds of the playing song kept behind the listener; a seek further back starts
+	// the song again.
+	keptBehind = 60
 	// Frames given to the output at once.
 	block = 4096
 )
@@ -57,7 +61,9 @@ func (p *Player) jump(ms int64, quality string) bool {
 	}
 	d, rate := j.playing, int64(j.rate)
 	frame := (ms - d.start) * rate / 1000
-	if ms < d.start || frame >= d.buf.total() {
+	// Right at the edge of what is held, the audio could be let go before it is read.
+	first := d.buf.first()
+	if ms < d.start || frame >= d.buf.total() || first > 0 && frame < first+10*rate {
 		p.mu.Unlock()
 		return false
 	}
@@ -310,6 +316,7 @@ func (p *Player) playThrough(j *job, resolver Resolver, id, quality string, inpu
 		}
 	}()
 	rate := int64(sink.SampleRate)
+	playing.buf.window(keptBehind*rate, automix.TailSeconds*rate)
 	width := int(sink.Channels) * 4
 	var position int64 // frame of the playing song
 	for {
@@ -364,6 +371,7 @@ func (p *Player) playThrough(j *job, resolver Resolver, id, quality string, inpu
 			// plan the song after it.
 			playing.stop()
 			playing, next, position = next, nil, plan.resume
+			playing.buf.window(keptBehind*rate, automix.TailSeconds*rate)
 			playing.buf.unbounded()
 			playing.buf.watch(ctx)
 			p.mu.Lock()
@@ -510,6 +518,8 @@ func (p *Player) prepare(ctx context.Context, resolver Resolver, quality string,
 	var plan *planned
 	if err == nil {
 		plan = render(w, next, frames, rate, voices)
+		// The analysis works on large copies of both songs; give that memory back now.
+		go debug.FreeOSMemory()
 	}
 	if plan == nil || !stopWithAttempt() {
 		next.stop()

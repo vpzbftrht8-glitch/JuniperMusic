@@ -19,6 +19,8 @@ type pcmBuffer struct {
 	frames int64 // appended so far
 	read   int64 // the output got this far
 	ahead  int64 // the most the decoder may be ahead of the output; 0: no limit
+	behind int64 // what stays before the output, to seek back to; 0: everything
+	tail   int64 // of what is decoded, this much of its end stays for the transition
 	done   bool
 	err    error
 }
@@ -51,6 +53,38 @@ func (b *pcmBuffer) failed() error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.err
+}
+
+// window lets go of audio more than behind frames before the output, but never of the last
+// tail frames, which the transition is made of.
+func (b *pcmBuffer) window(behind, tail int64) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.behind, b.tail = behind, tail
+}
+
+// first is the earliest frame still held.
+func (b *pcmBuffer) first() int64 {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(b.chunks) == 0 {
+		return 0
+	}
+	return b.chunks[0].first
+}
+
+func (b *pcmBuffer) trim() {
+	if b.behind <= 0 {
+		return
+	}
+	floor := min(b.read-b.behind, b.frames-b.tail)
+	n := 0
+	for n+1 < len(b.chunks) && b.chunks[n+1].first <= floor {
+		n++
+	}
+	if n > 0 {
+		b.chunks = slices.Delete(b.chunks, 0, n)
+	}
 }
 
 // watch wakes everyone waiting on the buffer when ctx ends.
@@ -118,6 +152,7 @@ func (b *pcmBuffer) next(ctx context.Context, at, most int64) ([]byte, error) {
 		data = data[:int(most)*b.width]
 	}
 	b.read = at + int64(len(data)/b.width)
+	b.trim()
 	b.wake.Broadcast()
 	return data, nil
 }
